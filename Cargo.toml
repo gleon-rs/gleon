@@ -35,7 +35,7 @@ futures = "0.3.33"
 getrandom = "0.4.3"
 gix = { version = "0.90.0", default-features = false, features = ["sha1", "index"] }
 glob = "0.3.3"
-globset = "0.4.19"
+globset = "0.4.22"
 hex = "0.4.3"
 http = "1.2.0"
 ignore = "0.4.31"
@@ -60,7 +60,7 @@ thiserror = "2.0.18"
 tokio = { version = "1.53.1", features = ["rt-multi-thread", "macros", "fs", "io-util", "time"] }
 tracing = "0.1.44"
 tracing-subscriber = "0.3.23"
-url = "2.5.8"
+url = "2.5.9"
 
 
 [workspace.lints.rust]

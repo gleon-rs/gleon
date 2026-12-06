@@ -142,22 +142,31 @@ fn test_former_globset_readings_are_errors() {
     }
 }
 
-/// The one difference of matching that stays: a class never matches `/` (in globset it could,
-/// across directories), which is what `*` and `?` do too. A class only `/` could match is an
-/// error (`test_former_globset_readings_are_errors`).
+/// A class never matches `/`, which is what `*` and `?` do too; globset agrees since 0.4.22. A
+/// class only `/` could match is an error (`test_former_globset_readings_are_errors`).
 #[test]
 fn test_classes_never_match_a_separator() {
-    for (pattern, path) in [("a[!x]b", "a/b"), ("test[a/]a.png", "test/a.png")] {
-        assert!(
-            !GlobPattern::new(pattern).unwrap().is_match(path),
-            "{pattern}"
+    for (pattern, path, matches) in [
+        ("a[!x]b", "a/b", false),
+        ("a[!x]b", "a.b", true),
+        ("a[b/]c.png", "a/c.png", false),
+        ("a[b/]c.png", "abc.png", true),
+    ] {
+        assert_eq!(
+            GlobPattern::new(pattern).unwrap().is_match(path),
+            matches,
+            "{pattern} on {path}"
         );
-        assert!(globset_matcher(pattern).is_match(path), "{pattern}");
+        assert_eq!(
+            globset_matcher(pattern).is_match(path),
+            matches,
+            "{pattern} on {path}"
+        );
     }
 }
 
 /// Generated patterns and paths (a fixed xorshift sequence): wherever both accept a pattern, they
-/// match alike; classes are left out (see [`test_classes_never_match_a_separator`]).
+/// match alike; classes have their own test (see [`test_classes_never_match_a_separator`]).
 #[test]
 fn test_generated_patterns_match_like_globset() {
     const SEGMENTS: [&str; 7] = ["a", "b", "ab", "*", "?", "a*", "*b"];
