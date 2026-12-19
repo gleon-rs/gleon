@@ -150,8 +150,14 @@ impl GitResolver {
 
         index.remove_tree();
 
+        // `SharedPermissions::Umask`: the process umask, as gix wrote before 0.91.
+        #[expect(
+            clippy::default_trait_access,
+            reason = "gix re-exports `gix_fs::SharedPermissions` behind its unstable gate only"
+        )]
+        let permissions = Default::default();
         index
-            .write(gix::index::write::Options::default())
+            .write(gix::index::write::Options::default(), permissions)
             .map_err(|e| GitError::Io(std::io::Error::other(e.to_string())))?;
 
         // Restore original path discovery order
@@ -626,7 +632,9 @@ mod tests {
             gix::index::entry::Mode::FILE,
             rel_path2.as_bytes().into(),
         );
-        index.write(gix::index::write::Options::default()).unwrap();
+        index
+            .write(gix::index::write::Options::default(), Default::default())
+            .unwrap();
 
         // Untrack with duplicates and non-existent files
         let paths_to_untrack = vec![
