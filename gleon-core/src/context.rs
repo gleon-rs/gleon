@@ -545,17 +545,19 @@ mod tests {
         let ctx_env = ResolvedContext::resolve(&options, root_dir, &env).unwrap();
         assert_eq!(ctx_env.fallback_platform_key.unwrap(), "macos-aarch64");
 
-        // 3. An opaque value in the config names the manifests of the resolved platform.
+        // 3. An opaque value in the config names the manifests of the resolved platform. The
+        // version is explicit: on a Linux host it is detected otherwise.
         std::fs::write(
             &config_path,
             yaml_content.replace(
                 "fallback_platform:\n  os: linux\n  arch: x86_64",
-                "fallback_platform: linux-x86_64",
+                "fallback_platform: linux-ubuntu26.04-x86_64",
             ),
         )
         .unwrap();
         let linux = ContextOptions {
             os: Some("linux".to_owned()),
+            os_version: Some("ubuntu26.04".to_owned()),
             arch: Some("x86_64".to_owned()),
             ..ContextOptions::default()
         };

@@ -253,11 +253,21 @@ impl PlatformConfig {
     /// Returns [`PlatformError`] like [`Self::matches_host`], or if `platform` cannot be read.
     pub fn matches_platform(&self, platform: &Self) -> Result<bool, PlatformError> {
         let fields = platform.fields()?;
-        fields.os.as_deref().map_or(Ok(false), |os| {
+        // Read the way its key reads them: trimmed, lowercase, aliases as the names they stand
+        // for (`Ubuntu26.04`, `arm64`); a value no key could hold names nothing.
+        let read = |value: Option<&str>| {
+            value
+                .and_then(|value| validate_segment(value).ok())
+                .map(Cow::into_owned)
+        };
+        let os = read(fields.os.as_deref()).map(|os| canonical_os(&os).into_owned());
+        let os_version = read(fields.os_version.as_deref());
+        let arch = read(fields.arch.as_deref()).map(|arch| canonical_arch(&arch).into_owned());
+        os.map_or(Ok(false), |os| {
             self.matches(
-                os,
-                fields.os_version.as_deref(),
-                fields.arch.as_deref().unwrap_or_default(),
+                &os,
+                os_version.as_deref(),
+                arch.as_deref().unwrap_or_default(),
             )
         })
     }
@@ -674,8 +684,9 @@ fn reportable_version(os: &str, version: &str) -> Result<(), PlatformError> {
                 .take_while(|b| b.is_ascii_digit() || *b == b'.')
                 .filter(|b| *b == b'.')
                 .count();
+            // The distribution: an `ID` holds a letter (`4mlinux` too), `26.04` alone names none.
             (
-                version.starts_with(|c: char| c.is_ascii_lowercase()) && release_dots <= 1,
+                version.bytes().any(|b| b.is_ascii_lowercase()) && release_dots <= 1,
                 "Linux names its distribution and its release, two components at most \
                  (`ubuntu26.04`)",
             )
@@ -952,6 +963,7 @@ mod tests {
             "linux-debian13-aarch64",
             "linux-arch-x86_64",
             "linux-opensuse_leap15.6-x86_64",
+            "linux-4mlinux46.0-x86_64",
             "fuchsia-1-x86_64",
         ] {
             assert_eq!(opaque(valid).validate_host_names(), Ok(()), "{valid}");
@@ -1479,6 +1491,13 @@ labels:
             (opaque("macos-aarch64"), false),
             (opaque("linux-27-aarch64"), false),
             (structured(None, Some("27"), Some("aarch64")), false),
+            // Read like its key: case, spaces and aliases do not matter.
+            (structured(Some("MacOS"), Some(" 27 "), Some("ARM64")), true),
+            (structured(Some("darwin"), Some("27"), Some("arm64")), true),
+            (
+                structured(Some("macos"), Some("2/7"), Some("aarch64")),
+                false,
+            ),
         ] {
             assert_eq!(
                 tracking.matches_platform(&platform),

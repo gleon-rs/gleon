@@ -646,7 +646,6 @@ mod tests {
     use std::fs;
 
     use gleon_engine::config::Dimension;
-    use gleon_model::platform::{HOST_ARCH, host_os_version};
 
     use super::*;
     use crate::error::ErrorKind;
@@ -1046,12 +1045,7 @@ metrics:
         assert_eq!(plan.tracking, Tracking::Here);
 
         // Another version of this OS is another platform.
-        let version = if host_os_version() == Some("1") {
-            "2"
-        } else {
-            "1"
-        };
-        let other = format!("{}-{version}-{HOST_ARCH}", host.os());
+        let other = crate::other_os_version();
         let (_dir, root) = workspace(&config(&other), "a.png");
         let plan = session(None)
             .plan(&root.join("test/goldens/a.png"), None, vec![], None)

@@ -996,10 +996,7 @@ mod tests {
     use std::path::PathBuf;
 
     use gleon_engine::config::Dimension;
-    use gleon_model::{
-        case::CaseReport,
-        platform::{HOST_ARCH, host_os_version},
-    };
+    use gleon_model::case::CaseReport;
     use image::{DynamicImage, ImageFormat, Rgba};
 
     use super::*;
@@ -1591,16 +1588,6 @@ screenshots:
         }
     }
 
-    /// Another version of this process's OS, on its architecture: `macos-1-aarch64` on macOS 27.
-    fn other_os_version() -> String {
-        let version = if host_os_version() == Some("1") {
-            "2"
-        } else {
-            "1"
-        };
-        format!("{}-{version}-{HOST_ARCH}", PlatformKey::host().os())
-    }
-
     /// Text on white with one line of text in its first tile: the golden, one pixel of noise in
     /// the text, a changed glyph (12.5% of the tile) and a changed pixel outside the text.
     struct TextImages {
@@ -2019,7 +2006,7 @@ screenshots:
     #[test]
     fn test_a_pass_against_another_os_version_warns_once_when_text_differs() {
         let images = TextImages::new();
-        let other = other_os_version();
+        let other = crate::other_os_version();
         let host = PlatformKey::host().as_str();
         let warning = text::other_os_version("goldens/a.png", &other, host);
         let glyph = |fixture: &Fixture, session: &Session| {

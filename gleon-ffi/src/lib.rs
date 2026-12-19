@@ -729,6 +729,27 @@ const _: unsafe extern "C" fn(
 ) = gleon_golden;
 const _: unsafe extern "C" fn(Option<Box<GleonTexts>>) = gleon_texts_free;
 
+/// Another version of this process's OS, one a process on it could report, on its architecture:
+/// `macos-1-aarch64` on macOS 27, `windows-10-x86_64` on Windows 11, `linux-debian12-x86_64` on
+/// Ubuntu. A `fallback_platform` must name a version its OS reports, so the tests of another
+/// version use this one.
+#[cfg(test)]
+fn other_os_version() -> String {
+    use gleon_model::platform::{HOST_ARCH, HOST_OS, PlatformKey, host_os_version};
+
+    let candidates = match HOST_OS {
+        "windows" => ["11", "10"],
+        "linux" => ["debian12", "debian13"],
+        _ => ["1", "2"],
+    };
+    let host = host_os_version();
+    let version = candidates
+        .into_iter()
+        .find(|candidate| Some(*candidate) != host)
+        .unwrap_or(candidates[0]);
+    format!("{}-{version}-{HOST_ARCH}", PlatformKey::host().os())
+}
+
 // Runs under Miri too: these tests exercise the unsafe pointer boundary; the ones touching the
 // file system or the engine are ignored there.
 #[cfg(test)]

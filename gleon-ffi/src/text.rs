@@ -265,12 +265,16 @@ pub fn unknown_origin(golden_uri: &str) -> String {
 /// The warning, once per session, for a golden recorded on `origin`, another platform of this
 /// OS (`host`), typically another version of it, whose text differed but was not compared:
 /// every version of an OS draws text its own way.
+///
+/// The stamp decides where text is compared, so naming `host` as the `fallback_platform` alone
+/// changes nothing: the golden has to be recorded here again too (update mode on the fallback
+/// platform records again what other platforms recorded).
 pub fn other_os_version(golden_uri: &str, origin: &str, host: &str) -> String {
     format!(
         "gleon: golden \"{golden_uri}\" was recorded on {origin}, and this is {host}: its text \
-         is not compared across versions of an OS (it differs here). Record it again with \
-         --update-goldens on the `fallback_platform`, or name {host} as the `fallback_platform` \
-         of .gleon/gleon.yaml to compare text here."
+         is not compared across versions of an OS (it differs here). To compare its text here, \
+         name {host} as the `fallback_platform` of .gleon/gleon.yaml, then record it again here \
+         with --update-goldens."
     )
 }
 
