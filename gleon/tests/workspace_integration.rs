@@ -324,7 +324,7 @@ fn test_the_flutter_template_names_the_platform_of_the_run() {
     assert!(!custom.join(".gleon").exists(), "nothing created");
 
     // Another OS than this host's has no detected version: the run names it.
-    let other = if std::env::consts::OS == "linux" {
+    let other = if gleon_model::platform::HOST_OS == "linux" {
         "windows"
     } else {
         "linux"

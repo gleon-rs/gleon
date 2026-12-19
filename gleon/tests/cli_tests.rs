@@ -1647,9 +1647,9 @@ fn test_test_in_a_monorepo_with_a_nested_workspace() {
     // A report of an earlier run of this platform, left in the package.
     let mut stale = mismatch("test/goldens/old", 5);
     stale["platform"] = serde_json::json!({
-        "os": std::env::consts::OS,
+        "os": gleon_model::platform::HOST_OS,
         "os_version": gleon_model::platform::host_os_version(),
-        "arch": std::env::consts::ARCH
+        "arch": gleon_model::platform::HOST_ARCH
     });
     stale["run_id"] = "run-old".into();
     write_cases(&package, &[stale]);

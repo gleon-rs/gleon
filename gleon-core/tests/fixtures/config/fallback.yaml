@@ -4,6 +4,7 @@ platform:
   arch: aarch64
 fallback_platform:
   os: windows
+  os_version: "11"
   arch: x86_64
 screenshots:
   - include: "billing/*.png"

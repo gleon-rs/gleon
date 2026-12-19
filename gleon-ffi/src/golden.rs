@@ -1581,7 +1581,7 @@ screenshots:
 
     /// A platform other than this one, of another OS.
     fn foreign_platform() -> &'static str {
-        if cfg!(target_os = "linux") {
+        if gleon_model::platform::HOST_OS == "linux" {
             "windows-11-x86_64"
         } else {
             "linux-ubuntu26.04-x86_64"
