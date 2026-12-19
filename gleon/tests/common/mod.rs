@@ -27,7 +27,7 @@ pub fn copy_config(root: &Path, fixture: &str) {
     dead_code,
     reason = "each integration test binary uses its own subset of the helpers"
 )]
-pub const GLEON_ENV: [&str; 17] = [
+pub const GLEON_ENV: [&str; 18] = [
     "GLEON_RUN_ID",
     "GLEON_ARTIFACTS_DIR",
     "GLEON_METRICS",
@@ -39,6 +39,7 @@ pub const GLEON_ENV: [&str; 17] = [
     "GLEON_PLATFORM",
     "GLEON_FALLBACK_PLATFORM",
     "GLEON_OS",
+    "GLEON_OS_VERSION",
     "GLEON_ARCH",
     "GLEON_RENDERER",
     "GLEON_BRANCH",

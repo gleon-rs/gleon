@@ -489,6 +489,7 @@ mod tests {
             base_dir: temp.path().to_path_buf(),
             platform: crate::platform::PlatformInfo {
                 os: "linux".to_string(),
+                os_version: None,
                 arch: Some("x86_64".to_string()),
                 renderer: None,
                 labels: std::collections::BTreeMap::new(),

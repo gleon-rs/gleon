@@ -225,9 +225,11 @@ fn test_status_fallback_platform_integration() {
     fs::create_dir_all(&screenshot_dir).unwrap();
     fs::write(screenshot_dir.join("form.png"), &baseline_png_bytes).unwrap();
 
-    // 3. Stage screenshot specifically on windows-x86_64 (fallback platform)
+    // 3. Stage screenshot specifically on windows-11-x86_64 (fallback platform), with its
+    // version named: a Windows host would detect its own otherwise.
     let options_stage_windows = ContextOptions {
         os: Some("windows".to_string()),
+        os_version: Some("11".to_string()),
         arch: Some("x86_64".to_string()),
         ..Default::default()
     };

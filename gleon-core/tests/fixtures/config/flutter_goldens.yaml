@@ -1,7 +1,7 @@
 # What `gleon init` writes next to a pubspec.yaml: the goldens are the baselines.
 required_version: ">=0.1.0"
 baselines: goldens
-fallback_platform: macos-aarch64
+fallback_platform: macos-27-aarch64
 screenshots:
   - include: "**/test/**/*.png"
     mode: exact

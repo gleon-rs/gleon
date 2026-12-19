@@ -662,7 +662,7 @@ mod tests {
         // Identical goldens and candidates share their bytes.
         let candidate_sha = if outcome == "identical" { "1" } else { "0" }.repeat(64);
         let report = serde_json::json!({
-            "schema_version": 5,
+            "schema_version": 6,
             "name": name,
             "golden": {"path": format!("{name}.png"), "sha256": golden_sha},
             "candidate": {"sha256": candidate_sha},

@@ -8,6 +8,7 @@
 //! - [`rules`]: which screenshot rule applies to a golden path;
 //! - [`naming`]: canonical test names;
 //! - [`platform`]: platform identity and storage keys;
+//! - [`os_version`]: the version of the running OS, part of that identity;
 //! - [`tolerance`]: how much two images may differ;
 //! - [`compare`]: the comparison of a golden with a candidate (decoding, masks, engine, metrics,
 //!   diff image), the one pipeline of the CLI and the integrations;
@@ -29,6 +30,7 @@ pub mod fs;
 pub mod hash;
 pub mod naming;
 pub mod origin;
+pub mod os_version;
 pub mod platform;
 pub mod rules;
 mod serde_skip;

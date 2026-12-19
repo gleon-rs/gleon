@@ -39,6 +39,8 @@ pub struct ContextOptions {
     pub config_path: Option<std::path::PathBuf>,
     /// OS platform override.
     pub os: Option<String>,
+    /// OS version platform override.
+    pub os_version: Option<String>,
     /// CPU architecture platform override.
     pub arch: Option<String>,
     /// Renderer platform override.
@@ -82,6 +84,7 @@ impl Default for ResolvedContext {
             config: None,
             platform: PlatformInfo {
                 os: "unknown".to_string(),
+                os_version: None,
                 arch: None,
                 renderer: None,
                 labels: std::collections::BTreeMap::new(),
@@ -124,7 +127,9 @@ impl ResolvedContext {
     /// # Errors
     /// Returns `ContextError::Config` if the `gleon.yaml` configuration fails to load
     /// or parse, or `ContextError::Platform` if the platform identity or fallback platform
-    /// cannot be resolved.
+    /// cannot be resolved, or if the baselines of the workspace are golden files and its fallback
+    /// platform is no OS, OS version and architecture a process reports
+    /// ([`crate::platform::PlatformConfig::validate_host_names`]).
     pub fn resolve(
         options: &ContextOptions,
         base_dir: &std::path::Path,
@@ -150,6 +155,7 @@ impl ResolvedContext {
 
         let overrides = PlatformOverrides {
             os: options.os.as_deref(),
+            os_version: options.os_version.as_deref(),
             arch: options.arch.as_deref(),
             renderer: options.renderer.as_deref(),
             labels: &options.labels,
@@ -161,20 +167,30 @@ impl ResolvedContext {
             config.as_ref().and_then(|c| c.platform.as_ref()),
         )?;
 
-        let fallback_platform_key = if let Some(ref fb_env) = platform_env.fallback_platform {
-            let plat_cfg = crate::platform::PlatformFields::parse_key_value(fb_env).map_or_else(
+        let env_fallback = platform_env.fallback_platform.as_ref().map(|fb_env| {
+            crate::platform::PlatformFields::parse_key_value(fb_env).map_or_else(
                 |_| crate::platform::PlatformConfig::Opaque(fb_env.clone()),
                 crate::platform::PlatformConfig::Structured,
-            );
-            Some(plat_cfg.key().map_err(ContextError::Platform)?)
-        } else if let Some(ref cfg) = config {
-            cfg.fallback_platform
+            )
+        });
+        let fallback = env_fallback.as_ref().or_else(|| {
+            config
                 .as_ref()
-                .map(|fb_cfg| fb_cfg.key().map_err(ContextError::Platform))
-                .transpose()?
-        } else {
-            None
-        };
+                .and_then(|config| config.fallback_platform.as_ref())
+        });
+        // The fallback platform of an integration's golden files is a process's OS, OS version
+        // and architecture: one no process runs on would silently never match.
+        if config
+            .as_ref()
+            .is_some_and(|config| config.baselines == gleon_model::config::Baselines::Goldens)
+        {
+            fallback
+                .map(crate::platform::PlatformConfig::validate_host_names)
+                .transpose()?;
+        }
+        let fallback_platform_key = fallback
+            .map(crate::platform::PlatformConfig::key)
+            .transpose()?;
 
         // Only recorded (`gleon dashboard`), so a run outside a repository still has one.
         let branch = crate::git::GitResolver::resolve_branch(
@@ -529,22 +545,82 @@ mod tests {
         let ctx_env = ResolvedContext::resolve(&options, root_dir, &env).unwrap();
         assert_eq!(ctx_env.fallback_platform_key.unwrap(), "macos-aarch64");
 
-        // 3. An opaque value in the config names the manifests of the resolved platform.
+        // 3. An opaque value in the config names the manifests of the resolved platform. The
+        // version is explicit: on a Linux host it is detected otherwise.
         std::fs::write(
             &config_path,
             yaml_content.replace(
                 "fallback_platform:\n  os: linux\n  arch: x86_64",
-                "fallback_platform: linux-x86_64",
+                "fallback_platform: linux-ubuntu26.04-x86_64",
             ),
         )
         .unwrap();
         let linux = ContextOptions {
             os: Some("linux".to_owned()),
+            os_version: Some("ubuntu26.04".to_owned()),
             arch: Some("x86_64".to_owned()),
             ..ContextOptions::default()
         };
         let ctx = ResolvedContext::resolve(&linux, root_dir, &EmptyEnv).unwrap();
         assert_eq!(ctx.fallback_platform_key, Some(ctx.platform.key().unwrap()));
+    }
+
+    /// In a workspace of golden files the fallback platform, from the config or the environment,
+    /// is one an integration's process could run on; in one of manifests any key names its
+    /// directory.
+    #[test]
+    fn test_the_fallback_platform_of_goldens_names_a_host() {
+        let dir = tempdir().unwrap();
+        let root_dir = dir.path();
+        std::fs::create_dir_all(root_dir.join(".gleon")).unwrap();
+        let write = |baselines: &str, fallback: &str| {
+            std::fs::write(
+                root_dir.join(".gleon/gleon.yaml"),
+                format!(
+                    "required_version: \">=0.1.0\"\nbaselines: {baselines}\n\
+                     fallback_platform: {fallback}\n\
+                     screenshots:\n  - include: \"**/*.png\"\n    mode: exact\n"
+                ),
+            )
+            .unwrap();
+        };
+        let options = ContextOptions::default();
+        let resolve =
+            |env: &dyn crate::env::EnvProvider| ResolvedContext::resolve(&options, root_dir, env);
+
+        write("goldens", "macos-27-aarch64");
+        let ctx = resolve(&EmptyEnv).unwrap();
+        assert_eq!(ctx.fallback_platform_key.unwrap(), "macos-27-aarch64");
+        for fallback in ["macos-aarch64", "macos-27.3-aarch64", "my-custom-env"] {
+            write("goldens", fallback);
+            let err = resolve(&EmptyEnv).unwrap_err();
+            assert!(
+                matches!(err, ContextError::Platform(_)),
+                "{fallback}: {err}"
+            );
+        }
+        // The environment overrides the config, and is checked like it.
+        let env = |value: &'static str| {
+            MapEnv(std::collections::HashMap::from([(
+                "GLEON_FALLBACK_PLATFORM",
+                value,
+            )]))
+        };
+        let ctx = resolve(&env("linux-ubuntu26.04-x64")).unwrap();
+        assert_eq!(
+            ctx.fallback_platform_key.unwrap(),
+            "linux-ubuntu26.04-x86_64"
+        );
+        write("goldens", "macos-27-aarch64");
+        let err = resolve(&env("linux-x86_64")).unwrap_err();
+        assert!(
+            err.to_string().contains("an OS version is required"),
+            "{err}"
+        );
+
+        write("manifests", "my-custom-env");
+        let ctx = resolve(&EmptyEnv).unwrap();
+        assert_eq!(ctx.fallback_platform_key.unwrap(), "my-custom-env");
     }
 
     #[test]

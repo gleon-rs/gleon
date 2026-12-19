@@ -66,7 +66,7 @@
       "$ref": "#/$defs/CaseOutcome"
     },
     "platform": {
-      "description": "Platform the candidate was rendered on: auto-detected `os` and `arch`, named like in the CLI.\nIts key names the directory of the report and of its images.",
+      "description": "Platform the candidate was rendered on: auto-detected `os`, `os_version` and `arch`, named\nlike in the CLI.\nIts key names the directory of the report and of its images.",
       "$ref": "#/$defs/PlatformConfig"
     },
     "recorded_at": {
@@ -96,8 +96,8 @@
       "description": "Version of this format (`CASE_SCHEMA_VERSION`).",
       "type": "integer",
       "format": "uint32",
-      "maximum": 5,
-      "minimum": 5
+      "maximum": 6,
+      "minimum": 6
     },
     "source": {
       "description": "What produced the candidate.",
@@ -578,7 +578,7 @@
       ]
     },
     "PlatformConfig": {
-      "description": "A platform: an opaque key, or structured fields.\n\nIts key names its directories (manifests, case reports, failure images): `<os>-<arch>`\n(`macos-aarch64`), or `os=<os>+arch=<arch>` when the OS or architecture contains `-`\n(`os=ios-sim+arch=arm`), or `<os>` without an architecture; then `+<renderer>`, then\n`+<key>=<value>` per label, sorted by key; all lowercase. An opaque value is its own key, so\n`macos-aarch64` names the same platform as `{os: macos, arch: aarch64}`.",
+      "description": "A platform: an opaque key, or structured fields.\n\nIts key names its directories (manifests, case reports, failure images):\n`<os>-<os_version>-<arch>` (`macos-27-aarch64`), `<os>-<arch>` without an OS version, `<os>`\nalone; or `os=<os>+os_version=<os_version>+arch=<arch>` (the parts it has) when one contains\n`-` (`os=ios-sim+arch=arm`) or when it names an OS version but no architecture\n(`os=macos+os_version=27`); then `+<renderer>`, then `+<key>=<value>` per label, sorted by\nkey; all lowercase. An opaque value is its own key, so `macos-27-aarch64` names the same\nplatform as `{os: macos, os_version: \"27\", arch: aarch64}`.",
       "anyOf": [
         {
           "description": "Opaque `[a-z0-9_.-]` platform key.",
@@ -619,6 +619,14 @@
         },
         "os": {
           "description": "Operating system override.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^[A-Za-z0-9_.-]+$"
+        },
+        "os_version": {
+          "description": "OS version override (`27` for macOS 27, `ubuntu26.04`, `11` for Windows 11).",
           "type": [
             "string",
             "null"
@@ -746,6 +754,13 @@
       "description": "What produced the candidate.",
       "type": "object",
       "properties": {
+        "host_os": {
+          "description": "The OS that rendered the candidate, in full, e.g. `macOS 27.3 (26C62)`: what the platform\nnames by its major version only.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "renderer": {
           "description": "Renderer identifier, e.g. `flutter-3.47.5`.",
           "type": [

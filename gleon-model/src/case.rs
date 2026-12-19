@@ -2,12 +2,12 @@
 //!
 //! A report is written to `.gleon/runs/latest/cases/<platform>/<name>.json`, the images next to
 //! it to `<artifacts dir>/<platform>/<name>/{golden,candidate,diff}.png`: `<platform>` is the key
-//! of the report's platform ([`CaseReport::platform_key`], e.g. `macos-aarch64`), `<name>` the
+//! of the report's platform ([`CaseReport::platform_key`], e.g. `macos-27-aarch64`), `<name>` the
 //! canonical name of the golden, the same on every platform.
 //!
 //! Case reports are written by the integrations (the Flutter package through `gleon-ffi`) and are
 //! meant as the one result format the gleon CLI reads too; the schema is committed as
-//! `schema/case.v5.json`. Enums are internally tagged (`"kind"`) and every name is `snake_case`, so
+//! `schema/case.v6.json`. Enums are internally tagged (`"kind"`) and every name is `snake_case`, so
 //! non-Rust writers never mirror Rust type names. Names and paths are checked when a report is
 //! read ([`CaseReport::parse`]), so a report never leads a reader outside its workspace.
 //!
@@ -37,8 +37,9 @@ use crate::{
     tolerance::{TextTolerance, Tolerance},
 };
 
-/// Version of the case report format.
-pub const CASE_SCHEMA_VERSION: u32 = 5;
+/// Version of the case report format: 6 names the OS version of the platform
+/// (`platform.os_version`) and of the process that rendered the candidate (`source.host_os`).
+pub const CASE_SCHEMA_VERSION: u32 = 6;
 
 /// Directory of the case reports, relative to `.gleon/`.
 pub(crate) const CASES_DIR: &str = "runs/latest/cases";
@@ -702,6 +703,10 @@ pub struct Source {
     /// Renderer identifier, e.g. `flutter-3.47.5`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub renderer: Option<String>,
+    /// The OS that rendered the candidate, in full, e.g. `macOS 27.3 (26C62)`: what the platform
+    /// names by its major version only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub host_os: Option<String>,
 }
 
 /// The test that produced the candidate, when the integration knows it.
@@ -935,7 +940,8 @@ pub struct CaseReport {
     pub candidate: CandidateImage,
     /// What produced the candidate.
     pub source: Source,
-    /// Platform the candidate was rendered on: auto-detected `os` and `arch`, named like in the CLI.
+    /// Platform the candidate was rendered on: auto-detected `os`, `os_version` and `arch`, named
+    /// like in the CLI.
     /// Its key names the directory of the report and of its images.
     #[serde(deserialize_with = "keyed_platform")]
     pub platform: PlatformConfig,
@@ -2472,6 +2478,7 @@ mod tests {
                 tool: "gleon_cli".to_owned(),
                 tool_version: "0.2.2".to_owned(),
                 renderer: None,
+                host_os: Some("macOS 27.3 (26C62)".to_owned()),
             },
             platform: PlatformConfig::host(),
             test: None,
@@ -2600,6 +2607,7 @@ mod tests {
                 tool: "gleon_cli".to_owned(),
                 tool_version: "0.4.1".to_owned(),
                 renderer: None,
+                host_os: None,
             },
             platform: PlatformConfig::Opaque("linux-x86_64".to_owned()),
             test: None,
@@ -2664,7 +2672,7 @@ mod tests {
         let mismatch = |platform: serde_json::Value, dir: &str, key: &str| {
             let path = |file: &str| format!("{dir}/{key}/test/goldens/a/{file}");
             serde_json::json!({
-                "schema_version": 5,
+                "schema_version": 6,
                 "name": "test/goldens/a",
                 "golden": {"path": "test/goldens/a.png", "sha256": "1".repeat(64)},
                 "candidate": {"sha256": "0".repeat(64)},
@@ -2775,7 +2783,7 @@ mod tests {
     #[test]
     fn test_parsing_rejects_other_versions_and_paths_leaving_the_workspace() {
         let valid = serde_json::json!({
-            "schema_version": 5,
+            "schema_version": 6,
             "name": "test/goldens/a",
             "golden": {"path": "test/goldens/A.png"},
             "candidate": {"sha256": "0".repeat(64)},
@@ -2836,9 +2844,10 @@ mod tests {
         assert_eq!((artifacts.golden, artifacts.diff), (None, None));
         assert!(artifacts.candidate.is_some());
 
-        // Version 2 had other rules (any `platform`, flat artifact paths): its writers are
-        // older integrations, told apart from broken reports.
-        for old in [1, 2] {
+        // Version 2 had other rules (any `platform`, flat artifact paths), version 5 platforms
+        // without an OS version: their writers are older integrations, told apart from broken
+        // reports.
+        for old in [1, 2, 5] {
             let mut older = valid.clone();
             older["schema_version"] = old.into();
             assert!(
@@ -2886,7 +2895,7 @@ mod tests {
         }
         assert_eq!(
             CaseParseError::UnsupportedVersion(2).to_string(),
-            "case report schema 2 is not supported (this gleon reads 5)"
+            "case report schema 2 is not supported (this gleon reads 6)"
         );
 
         let metrics = serde_json::json!({

@@ -41,7 +41,7 @@ gleon init
 
 This creates the `.gleon/` workspace scaffold:
 
-- `.gleon/gleon.yaml`: Workspace configuration file (always inside `.gleon/`, not the repository root). Next to a `pubspec.yaml` (a Flutter package or app, or the root of a pub workspace) it is the Flutter template: the goldens under every `test/` compared exactly (`include: "**/test/**/*.png"`, `mode: exact`), their text on the platform of the run (`fallback_platform`, the OS and architecture of the host or of `--os`/`--arch`), the images of failures excluded (`exclude: "**/failures/**"`); `gleon init --generic` writes the generic template instead (every `.png`, `mode: pixel` with its `threshold` spelled out), `--flutter` the Flutter one anywhere. An existing `gleon.yaml` is never replaced. Like `git init`, `gleon init` initializes the directory it runs in: inside another workspace (a package of a monorepo) it starts a nested one, whose config applies to the goldens below it, and says so.
+- `.gleon/gleon.yaml`: Workspace configuration file (always inside `.gleon/`, not the repository root). Next to a `pubspec.yaml` (a Flutter package or app, or the root of a pub workspace) it is the Flutter template: the goldens under every `test/` compared exactly (`include: "**/test/**/*.png"`, `mode: exact`), their text on the platform of the run (`fallback_platform`, the OS, OS version and architecture of the host or of `--os`/`--os-version`/`--arch`), the images of failures excluded (`exclude: "**/failures/**"`); `gleon init --generic` writes the generic template instead (every `.png`, `mode: pixel` with its `threshold` spelled out), `--flutter` the Flutter one anywhere. An existing `gleon.yaml` is never replaced. Like `git init`, `gleon init` initializes the directory it runs in: inside another workspace (a package of a monorepo) it starts a nested one, whose config applies to the goldens below it, and says so.
 - `.gleon/.gitignore`: Automatically ignores large binary blobs (`blobs/`), run outputs (`runs/`), the `.env` files, `credentials`, `dashboard.html` and `history.json`.
 - `.gleon/.env.template`: Storage credentials template.
 - `.gleon/manifests/`: Directory where lightweight, deterministic JSON baseline manifests will be stored in Git.
@@ -73,7 +73,7 @@ Generate golden screenshots using your existing test suite (e.g. `flutter test` 
 gleon stage
 ```
 
-`gleon stage` computes cryptographic hashes, copies the image files into local content-addressable storage, and writes deterministic JSON manifests into `.gleon/manifests/<platform>/` (`<os>-<arch>`, e.g. `macos-aarch64`, then `+<renderer>` and `+<key>=<value>` per label when set).
+`gleon stage` computes cryptographic hashes, copies the image files into local content-addressable storage, and writes deterministic JSON manifests into `.gleon/manifests/<platform>/` (`<os>-<os_version>-<arch>`, e.g. `macos-27-aarch64`, then `+<renderer>` and `+<key>=<value>` per label when set; see [Platforms](#platforms)).
 
 Commit these manifest files to Git:
 
@@ -136,7 +136,7 @@ masks, the `fallback_platform` whose goldens compare text).
 
 ```text
 Run run-20261020T101500Z-1a2b3c4d: 128 case(s): 125 passed, 3 failed (2 mismatch, 1 missing)
-  test/goldens/counter_3: Mismatch: 0.0167% (1 of 6000px) differ (.gleon/runs/latest/cases/macos-aarch64/test/goldens/counter_3.json)
+  test/goldens/counter_3: Mismatch: 0.0167% (1 of 6000px) differ (.gleon/runs/latest/cases/macos-27-aarch64/test/goldens/counter_3.json)
 Next: `gleon report html --out .gleon/runs/latest/report.html` shows each failure with its golden, candidate and diff; `gleon approve` accepts the candidates
 ```
 
@@ -163,7 +163,7 @@ on:
 
 jobs:
   goldens:
-    runs-on: macos-26 # the `fallback_platform` of .gleon/gleon.yaml compares text
+    runs-on: xcode-27 # macOS 27 on Apple silicon: the `fallback_platform` (macos-27-aarch64) compares text
     permissions:
       contents: read
       pull-requests: write # the PR comment
@@ -209,8 +209,8 @@ development, and free for all users until December 31, 2026 (see [License](#-lic
 All commands support the following global options:
 
 - `-c, --config <PATH>`: Specify an explicit path to the configuration file (default: `.gleon/gleon.yaml`, searched upwards from the current directory, no further than the repository root (the first directory with `.git`, `.hg`, `.jj` or `.sl`) and never in the home directory or above unless that is a repository root itself: a `~/.gleon/gleon.yaml` is no workspace, and neither is its `.env`). Integrations search upwards from each golden the same way.
-- `-p, --platform <STRING>`: Override platform context with one opaque name (e.g. `--platform my-custom-env`; aliases such as `macos-arm64` read as `macos-aarch64`). `lint`, `resolve`, `pull` and `push` then read the manifests of this platform only. A key with a renderer or labels comes from `--os`/`--arch`/`--renderer`/`--label`.
-- `--os <OS>` / `--arch <ARCH>` / `--renderer <RENDERER>`: Override individual platform context dimensions.
+- `-p, --platform <STRING>`: Override platform context with one opaque name (e.g. `--platform my-custom-env`; aliases such as `macos-27-arm64` read as `macos-27-aarch64`). `lint`, `resolve`, `pull` and `push` then read the manifests of this platform only. A key with a renderer or labels comes from `--os`/`--os-version`/`--arch`/`--renderer`/`--label`.
+- `--os <OS>` / `--os-version <VERSION>` / `--arch <ARCH>` / `--renderer <RENDERER>`: Override individual platform context dimensions. The OS version is detected for the host's own OS only (`--os darwin` on macOS keeps it), so `--os linux` on a Mac names none unless `--os-version` does (see [Platforms](#platforms)).
 - `--label <KEY=VALUE>`: Add custom isolation labels (e.g. `--label theme=dark`).
 - `-b, --branch <BRANCH>`: The branch `gleon dashboard` records the run under (default: `GLEON_BRANCH`, the branch of CI, else the checked-out branch).
 - `--strict`: Stop with exit code 42 instead of a warning when a CI run has no valid license key (also `GLEON_STRICT=1`; see [License](#-license)).
@@ -226,7 +226,7 @@ gleon reads these from the process environment and, as defaults, from `.gleon/.e
 | `GLEON_LICENSE_KEY` | The license key for the CI of a private repository (see [License](#-license)). |
 | `GLEON_STRICT` | `1` or `true`: the same as `--strict`. |
 | `GLEON_PROJECT_PATH` | The repository (`owner/name`) a license key is checked against, on a CI provider other than GitHub Actions, GitLab, Travis CI, Bitbucket and CircleCI. |
-| `GLEON_PLATFORM`, `GLEON_OS`, `GLEON_ARCH`, `GLEON_RENDERER` | The platform of the CLI, like `--platform`, `--os`, `--arch` and `--renderer`. |
+| `GLEON_PLATFORM`, `GLEON_OS`, `GLEON_OS_VERSION`, `GLEON_ARCH`, `GLEON_RENDERER` | The platform of the CLI, like `--platform`, `--os`, `--os-version`, `--arch` and `--renderer`. |
 | `GLEON_FALLBACK_PLATFORM` | Replaces `fallback_platform` of `.gleon/gleon.yaml` for the CLI. |
 | `GLEON_BRANCH` | The branch of the run, like `--branch`. |
 | `GLEON_STORAGE_URL` | Remote blob storage: `s3://…`, `r2://…` or `gs://…`. The credentials are `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_REGION`, `AWS_ENDPOINT_URL`, `R2_ACCOUNT_ID` and `GOOGLE_SERVICE_ACCOUNT_KEY`; each also with a `GLEON_` prefix, which wins. |
@@ -266,10 +266,10 @@ required_version: ">=0.4.0"
 # `diff` and `clean --screenshots`. `gleon init` writes `goldens` next to a `pubspec.yaml`.
 baselines: manifests
 
-# Optional: the platform the CLI runs as, instead of the detected OS and architecture: one opaque
-# name (`my-custom-env`) or fields (`os`, `arch`, `renderer`, `labels`) over the detected ones.
-# `GLEON_PLATFORM` and the platform flags override it. Integrations do not read it: they run as
-# their process's OS and architecture.
+# Optional: the platform the CLI runs as, instead of the detected OS, OS version and
+# architecture: one opaque name (`my-custom-env`) or fields (`os`, `os_version`, `arch`,
+# `renderer`, `labels`) over the detected ones. `GLEON_PLATFORM` and the platform flags override
+# it. Integrations do not read it: they run as their process's OS, OS version and architecture.
 platform:
   renderer: impeller
 
@@ -304,7 +304,8 @@ screenshots:
     # differing pixels [0.0 - 1.0]. Unset, the default
     # depends on the golden: 0.05 on the platform it was recorded on (see `fallback_platform`),
     # else 1 (text never fails, because operating systems rasterize glyphs differently, about
-    # 40% of a square, more than a changed character does). A value set here always applies: 1
+    # 40% of a square, more than a changed character does, and so do versions of one: macOS 27
+    # changed 5 to 8% of a square of macOS 26's glyphs). A value set here always applies: 1
     # turns text comparison off everywhere. `gleon diff` sees no text.
     text_tolerance: 1.0
     masks:
@@ -332,13 +333,15 @@ exclude:
 
 # Optional: Fallback platform for Sparse Multi-Platform Baselines
 # When secondary platforms render identically to the fallback, no duplicate manifests are stored.
-# For integrations with golden files (Flutter) it is the canonical platform (OS and architecture,
-# with the names a process reports: `macos-aarch64`, `linux-x86_64`; `arm64`, `x64`, `amd64` and
-# `darwin` are read as them): goldens without a gleon stamp count as recorded there, it records
-# again what other platforms recorded, and only with it a golden recorded elsewhere is kept by
-# update mode while only its text differs.
+# For integrations with golden files (Flutter) it is the canonical platform (OS, OS version and
+# architecture, with the names a process reports: `macos-27-aarch64`, `linux-ubuntu26.04-x86_64`,
+# `windows-11-x86_64`; `arm64`, `x64`, `amd64` and `darwin` are read as them; the OS version is
+# required, as its OS reports it, see Platforms): goldens without a gleon stamp count as recorded there, it records again what other
+# platforms recorded, and only with it a golden recorded elsewhere is kept by update mode while
+# only its text differs.
 fallback_platform:
   os: macos
+  os_version: "27"
   arch: aarch64
 
 # Optional: per-golden comparison metrics, recorded by integrations such as the gleon Flutter
@@ -356,13 +359,39 @@ artifacts: .gleon/runs/latest/artifacts
 
 Remote blob storage (AWS S3, Cloudflare R2, Google Cloud Storage) is configured through environment variables, not in `gleon.yaml`, so credentials never end up in Git: copy `.gleon/.env.template` to `.gleon/.env.local` and set `GLEON_STORAGE_URL` (e.g. `s3://my-visual-baselines-bucket/blobs`) plus the provider credentials (`AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_REGION`, ...).
 
+### Platforms
+
+A platform is what draws a screenshot one way: an OS, the version of that OS and an
+architecture, detected from the process. Its key names its manifests, case reports and failure
+images, and the stamp of the goldens integrations record:
+
+| OS | Its version | Key |
+| :--- | :--- | :--- |
+| macOS | The major of `ProductVersion` in `/System/Library/CoreServices/SystemVersion.plist` | `macos-27-aarch64` |
+| Linux | `ID` and the first two components of `VERSION_ID` in `/etc/os-release` (else `/usr/lib/os-release`), `-` as `_`; the `ID` alone on a rolling release | `linux-ubuntu26.04-x86_64`, `linux-debian13-aarch64` |
+| Windows | `11` from build 22000 on (Windows Server 2025 too), else `10` | `windows-11-x86_64` |
+
+Every version of an OS draws text its own way (macOS 27 changed 5 to 8% of each 16x16 square of
+macOS 26's glyphs), so another version is another platform. Only the major version counts; each
+case report names the OS in full (`source.host_os`, e.g. `macOS 27.3 (26C62)`). A key is
+`<os>-<os_version>-<arch>`, `<os>-<arch>` without a version (an OS gleon names none of) and `<os>`
+alone; it is `os=<os>+os_version=<os_version>+arch=<arch>` (the parts it has) when one of them
+contains `-` (`os=ios-sim+arch=arm`) or when it names a version but no architecture
+(`os=macos+os_version=27`); then `+<renderer>`, then `+<key>=<value>` per label, sorted by key;
+all lowercase. A `fallback_platform` of an integration names the version as the table does: an
+OS version its OS never reports (`macos-27.3-aarch64`, `linux-26.04-x86_64`,
+`linux-ubuntu26.04.1-x86_64`) is an error, like
+one without a version, whose message names the platform of the host. The CLI checks it as well
+in a workspace of golden files (`baselines: goldens`), and `gleon approve` before it picks the
+candidates of the fallback platform.
+
 ### Case reports (`metrics`)
 
-Case reports are the one result format of gleon (schema: [`gleon-model/schema/case.v5.json`](../gleon-model/schema/case.v5.json)): `gleon diff` writes one per screenshot, integrations one per golden with metrics enabled. A report holds the golden and candidate SHA-256 and size, the effective tolerance and masks, the outcome (`identical`, `match`, `mismatch`, `dimension_mismatch`, `error` with its kind, `updated`, `missing`), the metrics including their headroom to the thresholds (for example `min_ssim - min_similarity` and `color_tolerance - peak_excess` in SSIM mode) and the paths of the images a failure keeps in the artifacts directory. Passing goldens report their margin too, so thresholds can be tuned from measurements instead of guesses.
+Case reports are the one result format of gleon (schema: [`gleon-model/schema/case.v6.json`](../gleon-model/schema/case.v6.json)): `gleon diff` writes one per screenshot, integrations one per golden with metrics enabled. A report holds the golden and candidate SHA-256 and size, the effective tolerance and masks, the outcome (`identical`, `match`, `mismatch`, `dimension_mismatch`, `error` with its kind, `updated`, `missing`), the metrics including their headroom to the thresholds (for example `min_ssim - min_similarity` and `color_tolerance - peak_excess` in SSIM mode) and the paths of the images a failure keeps in the artifacts directory. Passing goldens report their margin too, so thresholds can be tuned from measurements instead of guesses.
 
-Reports and images are kept per platform: `.gleon/runs/latest/cases/<platform>/<test name>.json` and `<artifacts dir>/<platform>/<test name>/{golden,candidate,diff}.png`, where `<platform>` is the platform key (`macos-aarch64`, `linux-x86_64`, `os=ios-sim+arch=arm` when the OS or architecture contains `-`, then `+<renderer>` and `+<key>=<value>` per label) and `<test name>` the same on every platform. A report lists only images of its own platform and name, and readers skip a report anywhere else (the flat `cases/<test name>.json` of an older gleon, a copy) with a warning; `gleon clean` removes them. Several platforms in one workspace therefore never overwrite each other: a macOS host and a Linux container on a bind-mounted checkout, or several `gleon diff --platform` runs; `gleon diff` clears only its own platform's previous reports and images. To read them as one joint run, give the processes of every platform the same `GLEON_RUN_ID` (`gleon test` keeps a preset one); the HTML and Markdown reports then name the platform next to each test (`test/goldens/a (linux-x86_64)`), while `junit.xml` always names the platform as the `classname` and the test as the `name`, so CI tools track a test case the same way in every run. `gleon diff` exits with the result of its own cases, but renders `report.md`, `junit.xml` and `report.html` from the cases of `gleon diff` in its run on every platform: the joint run when the platforms share `GLEON_RUN_ID`, its own cases otherwise. Downloaded runs of several CI jobs can also be copied into one `latest/` without clashes.
+Reports and images are kept per platform: `.gleon/runs/latest/cases/<platform>/<test name>.json` and `<artifacts dir>/<platform>/<test name>/{golden,candidate,diff}.png`, where `<platform>` is the platform key (`macos-27-aarch64`, `linux-ubuntu26.04-x86_64`, see [Platforms](#platforms)) and `<test name>` the same on every platform. A report lists only images of its own platform and name, and readers skip a report anywhere else (the flat `cases/<test name>.json` of an older gleon, a copy) with a warning; `gleon clean` removes them. Several platforms in one workspace therefore never overwrite each other: a macOS host and a Linux container on a bind-mounted checkout, or several `gleon diff --platform` runs; `gleon diff` clears only its own platform's previous reports and images. To read them as one joint run, give the processes of every platform the same `GLEON_RUN_ID` (`gleon test` keeps a preset one); the HTML and Markdown reports then name the platform next to each test (`test/goldens/a (linux-ubuntu26.04-x86_64)`), while `junit.xml` always names the platform as the `classname` and the test as the `name`, so CI tools track a test case the same way in every run. `gleon diff` exits with the result of its own cases, but renders `report.md`, `junit.xml` and `report.html` from the cases of `gleon diff` in its run on every platform: the joint run when the platforms share `GLEON_RUN_ID`, its own cases otherwise. Downloaded runs of several CI jobs can also be copied into one `latest/` without clashes.
 
-`gleon report`, `gleon dashboard` and `gleon approve` read the reports of one run: the run of `GLEON_RUN_ID` on every platform (set it in CI, e.g. `${{ github.run_id }}-${{ github.run_attempt }}`); without it, the run of each platform on its own: on the platform where `gleon test` ran, the run it recorded in `.gleon/runs/latest/run.json` unless a newer report of that platform belongs to another run; else, and on every other platform, the run of the platform's newest report (`gleon diff` names its own run when `GLEON_RUN_ID` is not set). Platforms that ran apart (two CI jobs copied into one `latest/`, or a container's tests run apart) are thus both read, with a warning that they come from different runs. Reports without a run id (tests run without `gleon test`) are read together, without those whose golden no longer exists, and with a warning that they may mix runs; without metrics integrations record only failures, so such a run counts no passes: run the tests through `gleon test` for complete totals. Only the process environment sets `GLEON_RUN_ID`, never `.gleon/.env`. Invalid reports are skipped with a warning. `--from <dir>` reads a downloaded copy of `.gleon/runs/latest` (relative to the working directory, with its `cases/`) as it is, ignoring `GLEON_RUN_ID`; `gleon approve` takes several (`--from linux/latest --from macos/latest`), and its filters also take `<platform>/<test name>` (as under `cases/`) to approve one platform's case, or a bare platform key (`gleon approve linux-x86_64`) to approve every case of that platform; filters match whole names, by test name and by `<platform>/<test name>` (so `linux-x86_64/foo` also matches a test named `linux-x86_64/foo` on any platform). The approved cases are listed as `<platform>/<test name>`, sorted. `golden.path` is the golden file of an integration, and for `gleon diff` the screenshot whose baseline lives in the manifests. Approving turns cases of `gleon diff` into manifests and blobs of the platform the case ran on, and overwrites the golden PNG of an integration (only `.png` files inside the workspace, outside hidden directories and not through symlinks); every candidate is checked before anything is written, and two different candidates for one golden are refused, naming both candidate files and how to pick one (a `<platform>/<test name>` filter when they come from two platforms, else one run at a time), unless the `fallback_platform` reported that golden of an integration: then the other platforms' cases for it are skipped (see "Goldens of integrations on several platforms"). The manifests of the `fallback_platform` are written first, so another platform's candidate equal to its new baseline keeps no override. `.gleon/history.json` keeps the failures of each run and counts the passes; an entry names the platforms of its run (a joint run all of them, replacing the entry of its first platform when it is recorded again), and the dashboard's platform filter shows a run under each of them.
+`gleon report`, `gleon dashboard` and `gleon approve` read the reports of one run: the run of `GLEON_RUN_ID` on every platform (set it in CI, e.g. `${{ github.run_id }}-${{ github.run_attempt }}`); without it, the run of each platform on its own: on the platform where `gleon test` ran, the run it recorded in `.gleon/runs/latest/run.json` unless a newer report of that platform belongs to another run; else, and on every other platform, the run of the platform's newest report (`gleon diff` names its own run when `GLEON_RUN_ID` is not set). Platforms that ran apart (two CI jobs copied into one `latest/`, or a container's tests run apart) are thus both read, with a warning that they come from different runs. Reports without a run id (tests run without `gleon test`) are read together, without those whose golden no longer exists, and with a warning that they may mix runs; without metrics integrations record only failures, so such a run counts no passes: run the tests through `gleon test` for complete totals. Only the process environment sets `GLEON_RUN_ID`, never `.gleon/.env`. Invalid reports are skipped with a warning. `--from <dir>` reads a downloaded copy of `.gleon/runs/latest` (relative to the working directory, with its `cases/`) as it is, ignoring `GLEON_RUN_ID`; `gleon approve` takes several (`--from linux/latest --from macos/latest`), and its filters also take `<platform>/<test name>` (as under `cases/`) to approve one platform's case, or a bare platform key (`gleon approve linux-ubuntu26.04-x86_64`) to approve every case of that platform; filters match whole names, by test name and by `<platform>/<test name>` (so `linux-x86_64/foo` also matches a test named `linux-x86_64/foo` on any platform). The approved cases are listed as `<platform>/<test name>`, sorted. `golden.path` is the golden file of an integration, and for `gleon diff` the screenshot whose baseline lives in the manifests. Approving turns cases of `gleon diff` into manifests and blobs of the platform the case ran on, and overwrites the golden PNG of an integration (only `.png` files inside the workspace, outside hidden directories and not through symlinks); every candidate is checked before anything is written, and two different candidates for one golden are refused, naming both candidate files and how to pick one (a `<platform>/<test name>` filter when they come from two platforms, else one run at a time), unless the `fallback_platform` reported that golden of an integration: then the other platforms' cases for it are skipped (see "Goldens of integrations on several platforms"). The manifests of the `fallback_platform` are written first, so another platform's candidate equal to its new baseline keeps no override. `.gleon/history.json` keeps the failures of each run and counts the passes; an entry names the platforms of its run (a joint run all of them, replacing the entry of its first platform when it is recorded again), and the dashboard's platform filter shows a run under each of them.
 
 #### Integrations in CI (e.g. Flutter)
 
@@ -388,18 +417,20 @@ On Windows `gleon test -- flutter test` finds `flutter.bat` like a shell does.
 
 Integrations commit goldens as PNG files, one per test, recorded on any platform: each golden
 gleon writes names the platform it was recorded on in a `tEXt` chunk of its PNG
-(`gleon:platform`, e.g. `macos-aarch64`; decoders ignore it), with or without a workspace or a
+(`gleon:platform`, e.g. `macos-27-aarch64`; decoders ignore it), with or without a workspace or a
 rule, except a golden the workspace excludes (written and compared like Flutter does: its text
 is pixels like the rest, unless the call sets a text tolerance). Its text is
 compared there (`text_tolerance` 0.05: a pixel of font-engine noise per 16x16 square passes, a
 changed digit fails) and ignored elsewhere (1, layout exact). A golden without the stamp
 (recorded by Flutter or another tool, or by the Flutter package before 0.5.0) counts as recorded on
-`fallback_platform`, with the names a process reports (`std::env::consts`: `macos-aarch64`,
-`linux-x86_64`, `windows-x86_64`; `macos-arm64`, `linux-x64` and `darwin` are read as them, in
-the config, the flags and the variables alike, while a custom key such as `custom-arm64` keeps
-its spelling),
+`fallback_platform`, with the names a process reports (`macos-27-aarch64`,
+`linux-ubuntu26.04-x86_64`, `windows-11-x86_64`, see [Platforms](#platforms); `macos-27-arm64`,
+`linux-ubuntu26.04-x64` and `darwin` are read as them, in the config, the flags and the variables
+alike, while a custom key such as `custom-arm64` keeps its spelling),
 else nowhere known: its text is ignored everywhere, and a pass whose text differed says so once
-per test process.
+per test process. Another version of the same OS is another platform: a golden of macOS 26
+passes on macOS 27 with its text ignored, and a pass whose text differed says so once per test
+process (on the `fallback_platform` the warning about goldens recorded elsewhere says it).
 
 | Update mode (`--update-goldens`) | |
 |---|---|
@@ -420,8 +451,8 @@ its absolute path) and `gleon report html`, which renders the reports of the run
 `gleon approve` writes the candidates of integrations stamped with the platform of their case.
 When the `fallback_platform` reported a golden in the approved runs, its result holds: passed, the
 golden stays; failed, its candidate is written; the other platforms' cases for that golden are
-skipped with a warning (a `fallback_platform` that names only an OS makes every architecture of it
-canonical, so their differing candidates conflict). PNG optimizers that strip text chunks drop the
+skipped with a warning (a `fallback_platform` that names only an OS and its version makes every
+architecture of it canonical, so their differing candidates conflict). PNG optimizers that strip text chunks drop the
 stamp. A `text_tolerance` set below 1 compares text on every platform, so update mode on another
 platform than the golden's rewrites it whenever the glyphs differ: the golden then moves between
 the platforms that update it.
@@ -432,7 +463,7 @@ gleon approve --from metrics-macos-arm64 --from metrics-linux-x64
 ```
 
 The platform is the test process's: an x86_64 Flutter under Rosetta on Apple silicon runs as
-`macos-x86_64`. The `platform` of `.gleon/gleon.yaml`, `GLEON_PLATFORM` and the platform flags
+`macos-27-x86_64`. The `platform` of `.gleon/gleon.yaml`, `GLEON_PLATFORM` and the platform flags
 set the CLI's platform only. The case `name` and rule matching are the same on every platform.
 
 ---
@@ -569,7 +600,7 @@ Different operating systems (macOS vs Ubuntu CI) render fonts and anti-aliasing 
 
 Instead, use **Sparse Multi-Platform Baselines with Fallback**:
 
-1. Configure `fallback_platform` in `.gleon/gleon.yaml` (e.g. `os: macos`, `arch: aarch64`).
+1. Configure `fallback_platform` in `.gleon/gleon.yaml` (e.g. `os: macos`, `os_version: "27"`, `arch: aarch64`).
 2. Tests that render identically across platforms dynamically inherit the fallback baseline in memory.
 3. Only genuine platform-specific differences generate override manifests when approved (`/gleon approve`).
 4. If an override later becomes byte-identical to the fallback, `gleon approve` automatically prunes the redundant manifest.

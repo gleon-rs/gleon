@@ -265,9 +265,11 @@ impl TextTolerance {
     /// golden of another (or an unknown) platform: text never fails.
     pub const DEFAULT: Self = Self(1.0);
 
-    /// The default tolerance of text against a golden of the platform it is compared on: one OS draws
-    /// the same glyphs the same way give or take a pixel per tile across its versions (macOS 15
-    /// against goldens of macOS 26: 1 of 256), while a changed digit is about a quarter.
+    /// The default tolerance of text against a golden of the platform it is compared on (the same
+    /// OS, OS version and architecture): one version of an OS draws the same glyphs the same way,
+    /// while a changed digit is about a quarter of a tile. Versions of one OS may differ: macOS
+    /// 27 against goldens of macOS 26 changes 14 to 21 of the 256 pixels of a tile (5.5% to
+    /// 8.2%), which is why a platform names its OS version ([`crate::os_version`]).
     pub const OWN_PLATFORM: Self = Self(0.05);
 
     /// The tolerance a comparison uses: the `explicit` one (the integration call's, else the

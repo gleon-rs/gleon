@@ -70,12 +70,14 @@ async fn test_sparse_multi_platform_fallback_full_lifecycle() {
 
     let macos_platform = PlatformInfo {
         os: "macos".to_string(),
+        os_version: Some("27".to_string()),
         arch: Some("aarch64".to_string()),
         renderer: None,
         labels: BTreeMap::new(),
     };
     let linux_platform = PlatformInfo {
         os: "linux".to_string(),
+        os_version: None,
         arch: Some("x86_64".to_string()),
         renderer: None,
         labels: BTreeMap::new(),

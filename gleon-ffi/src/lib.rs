@@ -26,7 +26,8 @@
 //! - Sessions may be shared by threads.
 //! - The caller owns returned sessions and the `texts` of a [`GleonSummary`] and releases them
 //!   with [`gleon_session_free`] and [`gleon_texts_free`]; the summary's slices stay valid until
-//!   its `texts` are freed. A summary without texts (a pass, as a rule) has null `texts`, so a
+//!   its `texts` are freed. The slice of [`gleon_ffi_host_platform`] lives as long as the
+//!   library and is never freed. A summary without texts (a pass, as a rule) has null `texts`, so a
 //!   passing comparison is one call.
 //! - [`gleon_golden`] writes its summary to a buffer of the caller instead of returning it: in
 //!   Dart, leaf calls returning a struct by value with `.address` arguments return null without
@@ -59,6 +60,7 @@ use gleon_model::{
     case::RUN_ID_ENV,
     compare::Candidate,
     config::{ARTIFACTS_ENV, METRICS_ENV, REQUIRE_CANONICAL_ENV},
+    platform::PlatformKey,
     tolerance::{TextTolerance, Tolerance},
 };
 use golden::{Finished, Mode, Request};
@@ -67,7 +69,7 @@ use session::{ArtifactNames, Integration, Session, SessionOptions};
 
 /// Version of the C contract. Bumped on any breaking change so the caller can refuse a
 /// mismatched native library instead of misreading it.
-pub const ABI_VERSION: u32 = 13;
+pub const ABI_VERSION: u32 = 14;
 
 /// Session flag: goldens belong to workspaces.
 ///
@@ -234,6 +236,18 @@ mod handles {
 #[must_use]
 pub const extern "C" fn gleon_ffi_abi_version() -> u32 {
     ABI_VERSION
+}
+
+/// Returns the key of this process's platform as UTF-8, e.g. `macos-27-aarch64`.
+///
+/// It is [`PlatformKey::host`]: the platform the goldens it records are stamped with, and the
+/// name of its directories. Integrations read it here instead of building it, so they always
+/// name the platform the library compares as. The bytes live as long as the library: nothing to
+/// free.
+#[unsafe(no_mangle)]
+#[must_use]
+pub extern "C" fn gleon_ffi_host_platform() -> GleonSlice {
+    GleonSlice::of(PlatformKey::host().as_str())
 }
 
 /// Borrows `len` elements at `ptr` as a slice. With `len == 0` the pointer is never read, so it
@@ -694,6 +708,7 @@ pub unsafe extern "C" fn gleon_texts_free(texts: Option<Box<GleonTexts>>) {
 // against it: a change here is a change of the C contract, which needs those declarations changed
 // and an `ABI_VERSION` bump.
 const _: extern "C" fn() -> u32 = gleon_ffi_abi_version;
+const _: extern "C" fn() -> GleonSlice = gleon_ffi_host_platform;
 const _: unsafe extern "C" fn(u32, *const u8, usize, *const u32, usize) -> Box<GleonSession> =
     gleon_session_new;
 const _: extern "C" fn(Option<Box<GleonSession>>) = gleon_session_free;
@@ -713,6 +728,29 @@ const _: unsafe extern "C" fn(
     usize,
 ) = gleon_golden;
 const _: unsafe extern "C" fn(Option<Box<GleonTexts>>) = gleon_texts_free;
+
+/// Another version of this process's OS, one a process on it could report, on its architecture:
+/// `macos-1-aarch64` on macOS 27, `windows-10-x86_64` on Windows 11, `linux-debian12-x86_64` on
+/// Ubuntu. A `fallback_platform` must name a version its OS reports, so the tests of another
+/// version use this one.
+#[cfg(test)]
+fn other_os_version() -> String {
+    use gleon_model::platform::{HOST_ARCH, HOST_OS, PlatformKey, host_os_version};
+
+    let candidates = [
+        ("windows", ["11", "10"]),
+        ("linux", ["debian12", "debian13"]),
+    ]
+    .into_iter()
+    .find(|(os, _)| *os == HOST_OS)
+    .map_or(["1", "2"], |(_, candidates)| candidates);
+    let host = host_os_version();
+    let version = candidates
+        .into_iter()
+        .find(|candidate| Some(*candidate) != host)
+        .unwrap_or(candidates[0]);
+    format!("{}-{version}-{HOST_ARCH}", PlatformKey::host().os())
+}
 
 // Runs under Miri too: these tests exercise the unsafe pointer boundary; the ones touching the
 // file system or the engine are ignored there.
@@ -936,6 +974,18 @@ mod tests {
     #[test]
     fn test_abi_version() {
         assert_eq!(gleon_ffi_abi_version(), ABI_VERSION);
+    }
+
+    /// The host platform is the key the library stamps goldens with, in memory of the library:
+    /// every call returns the same bytes.
+    #[test]
+    fn test_host_platform() {
+        let first = gleon_ffi_host_platform();
+        let again = gleon_ffi_host_platform();
+        assert_eq!((first.ptr, first.len), (again.ptr, again.len));
+        let key = text(first);
+        assert_eq!(key, PlatformKey::host().as_str());
+        assert!(PlatformKey::parse(&key).is_ok(), "{key}");
     }
 
     /// Raw candidates must have the length of their size; a text tolerance is a share or NaN.

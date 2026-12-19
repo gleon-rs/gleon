@@ -700,7 +700,9 @@ screenshots:
             gix::index::entry::Mode::FILE,
             rel_path_bstr.as_bytes().into(),
         );
-        index.write(gix::index::write::Options::default()).unwrap();
+        index
+            .write(gix::index::write::Options::default(), Default::default())
+            .unwrap();
 
         // Make .git directory read-only so untrack_from_index fails to write lockfile
         let git_dir = base_path.join(".git");

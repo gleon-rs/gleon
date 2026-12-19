@@ -445,9 +445,11 @@ fn test_diff_fallback_platform_integration() {
     fs::create_dir_all(&screenshot_dir).unwrap();
     fs::write(screenshot_dir.join("form.png"), &baseline_png_bytes).unwrap();
 
-    // 3. Stage screenshot specifically on windows-x86_64 (fallback platform)
+    // 3. Stage screenshot specifically on windows-11-x86_64 (fallback platform), with its
+    // version named: a Windows host would detect its own otherwise.
     let options_windows = ContextOptions {
         os: Some("windows".to_string()),
+        os_version: Some("11".to_string()),
         arch: Some("x86_64".to_string()),
         ..Default::default()
     };
@@ -455,7 +457,7 @@ fn test_diff_fallback_platform_integration() {
     let stage_res = stage_workspace(&ctx_windows, None).unwrap();
     assert_eq!(stage_res.staged_test_cases.len(), 1);
 
-    // 4. Run diff on macos-aarch64 (current platform has NO manifests).
+    // 4. Run diff on macOS on aarch64 (current platform has NO manifests).
     let options_macos = ContextOptions {
         os: Some("macos".to_string()),
         arch: Some("aarch64".to_string()),
@@ -471,7 +473,7 @@ fn test_diff_fallback_platform_integration() {
     let ctx_macos = ResolvedContext::resolve(&options_macos, base_path, &EmptyEnv).unwrap();
     assert_eq!(
         ctx_macos.fallback_platform_key.clone().unwrap(),
-        "windows-x86_64"
+        "windows-11-x86_64"
     );
 
     let diff_res = run_diff(&ctx_macos, &DiffOptions::default()).unwrap();

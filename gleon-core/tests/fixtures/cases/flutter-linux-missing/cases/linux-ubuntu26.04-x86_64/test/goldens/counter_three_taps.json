@@ -1,5 +1,5 @@
 {
-  "schema_version": 5,
+  "schema_version": 6,
   "name": "test/goldens/counter_three_taps",
   "golden": {
     "path": "test/goldens/counter_three_taps.png"
@@ -15,8 +15,9 @@
     "renderer": "flutter-3.47.5"
   },
   "platform": {
-    "os": "macos",
-    "arch": "aarch64"
+    "os": "linux",
+    "os_version": "ubuntu26.04",
+    "arch": "x86_64"
   },
   "test": {
     "name": "matches the golden after three taps"
@@ -40,11 +41,11 @@
   "outcome": "missing",
   "regions": [],
   "artifacts": {
-    "candidate": ".gleon/runs/latest/artifacts/macos-aarch64/test/goldens/counter_three_taps/candidate.png"
+    "candidate": ".gleon/runs/latest/artifacts/linux-ubuntu26.04-x86_64/test/goldens/counter_three_taps/candidate.png"
   },
   "timings_ms": {
     "total": 0.3
   },
-  "run_id": "flutter-missing-macos",
+  "run_id": "flutter-missing-linux",
   "recorded_at": "2026-10-02T06:48:23.128489Z"
 }

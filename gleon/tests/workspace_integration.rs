@@ -73,7 +73,7 @@ fn write_golden(path: &Path) {
 
 /// The host as a config names it.
 fn host() -> String {
-    format!("{}-{}", std::env::consts::OS, std::env::consts::ARCH)
+    gleon_model::platform::PlatformKey::host().to_string()
 }
 
 /// A config above a repository is not its workspace: the walk ends at the repository root.
@@ -281,9 +281,23 @@ fn test_init_keeps_an_existing_config() {
 fn test_the_flutter_template_names_the_platform_of_the_run() {
     let (_dir, root, home) = temp();
     for (flags, expected) in [
-        (&["--os", "linux", "--arch", "x86_64"][..], "linux-x86_64"),
-        (&["--os", "darwin", "--arch", "arm64"][..], "macos-aarch64"),
-        (&["--platform", "windows-x64"][..], "windows-x86_64"),
+        (
+            &[
+                "--os",
+                "linux",
+                "--os-version",
+                "ubuntu26.04",
+                "--arch",
+                "x86_64",
+            ][..],
+            "linux-ubuntu26.04-x86_64",
+        ),
+        (
+            &["--os", "darwin", "--os-version", "27", "--arch", "arm64"][..],
+            "macos-27-aarch64",
+        ),
+        (&["--platform", "windows-11-x64"][..], "windows-11-x86_64"),
+        (&[][..], host().as_str()),
     ] {
         let dir = root.join(expected);
         fs::create_dir_all(&dir).unwrap();
@@ -308,6 +322,24 @@ fn test_the_flutter_template_names_the_platform_of_the_run() {
         .failure()
         .stderr(predicate::str::contains("my-custom-env"));
     assert!(!custom.join(".gleon").exists(), "nothing created");
+
+    // Another OS than this host's has no detected version: the run names it.
+    let other = if gleon_model::platform::HOST_OS == "linux" {
+        "windows"
+    } else {
+        "linux"
+    };
+    let unversioned = root.join("unversioned");
+    fs::create_dir_all(&unversioned).unwrap();
+    gleon(&unversioned, &home)
+        .args(["--os", other, "--arch", "x86_64", "init", "--flutter"])
+        .assert()
+        .failure()
+        .stderr(
+            predicate::str::contains("an OS version is required")
+                .and(predicate::str::contains("--os-version")),
+        );
+    assert!(!unversioned.join(".gleon").exists(), "nothing created");
 }
 
 /// `mode: exact` fails where `pixel` with a threshold of 1% passes: one changed pixel of a real

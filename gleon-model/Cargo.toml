@@ -27,6 +27,11 @@ tempfile = { workspace = true }
 thiserror = { workspace = true }
 tracing = { workspace = true }
 
+# The release family of Windows (`os_version`), from the build number the kernel reports: the
+# compatibility shims that change what older version APIs return do not apply to it.
+[target.'cfg(windows)'.dependencies]
+windows-version = { workspace = true }
+
 [dev-dependencies]
 globset = { workspace = true }
 regex = { workspace = true }

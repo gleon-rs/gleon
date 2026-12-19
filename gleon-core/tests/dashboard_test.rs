@@ -120,7 +120,10 @@ async fn test_dashboard_compilation_and_history_lifecycle() {
         "passes are only counted"
     );
     assert!(html1.contains("Min local SSIM: 0.1640"));
-    assert!(html1.contains("linux-x86_64"), "the platform of the cases");
+    assert!(
+        html1.contains("linux-ubuntu26.04-x86_64"),
+        "the platform of the cases"
+    );
     assert!(html1.contains("0.0%")); // Run pass rate (0 of 1 runs passed)
     assert!(html1.contains("50.0%")); // Test pass rate (1 of 2 tests passed)
     assert!(html1.contains("1</strong> / 2 passed"));
@@ -129,11 +132,14 @@ async fn test_dashboard_compilation_and_history_lifecycle() {
     let history_json1 = std::fs::read_to_string(paths.history_file()).unwrap();
     let history1 = DashboardHistory::parse_or_empty(&history_json1, "test").unwrap();
     assert_eq!(history1.schema_version, 3);
-    assert_eq!(history1.runs[0].failures[0].platform, "linux-x86_64");
+    assert_eq!(
+        history1.runs[0].failures[0].platform,
+        "linux-ubuntu26.04-x86_64"
+    );
     assert_eq!(history1.runs.len(), 1);
     let run = &history1.runs[0];
-    assert_eq!(run.id, "ci-1/linux-x86_64");
-    assert_eq!(run.platforms, [key("linux-x86_64")]);
+    assert_eq!(run.id, "ci-1/linux-ubuntu26.04-x86_64");
+    assert_eq!(run.platforms, [key("linux-ubuntu26.04-x86_64")]);
     assert_eq!(run.run_id.as_ref().map(RunId::as_str), Some("ci-1"));
     assert_eq!((run.summary.total, run.summary.failed), (2, 1));
     assert_eq!(
@@ -179,7 +185,10 @@ async fn test_dashboard_compilation_and_history_lifecycle() {
     let ids: Vec<_> = history3.runs.iter().map(|r| r.id.as_str()).collect();
     assert_eq!(
         ids,
-        ["ci-3/linux-x86_64", "ci-2/linux-x86_64"],
+        [
+            "ci-3/linux-ubuntu26.04-x86_64",
+            "ci-2/linux-ubuntu26.04-x86_64"
+        ],
         "oldest first"
     );
 }
@@ -325,9 +334,9 @@ fn test_history_fixture_round_trip_and_truncation() {
         "main",
         None,
         &cases,
-        &key("linux-x86_64"),
+        &key("linux-ubuntu26.04-x86_64"),
     );
-    assert_eq!(entry.id, "ci-new/linux-x86_64");
+    assert_eq!(entry.id, "ci-new/linux-ubuntu26.04-x86_64");
     history.append_run(entry.clone(), NonZeroUsize::new(200).unwrap());
     assert_eq!(history.runs.len(), 200);
     assert_eq!(history.runs[0].id, "run-0002", "the oldest run is dropped");
@@ -394,17 +403,19 @@ async fn test_dashboard_of_a_joint_run() {
     let paths = GleonPaths::new(temp.path());
     let ctx = ResolvedContext::from_options(&ContextOptions::default(), temp.path()).unwrap();
     let run = temp.path().join("download/latest");
-    let linux = fixtures().join("cases/flutter-linux-x64/cases/linux-x86_64/test/goldens");
+    let linux =
+        fixtures().join("cases/flutter-linux-x64/cases/linux-ubuntu26.04-x86_64/test/goldens");
     let platform_dir = |key: &str| run.join("cases").join(key).join("test/goldens");
     // The macOS half of the run first: the Linux reports, recorded on macOS.
-    std::fs::create_dir_all(platform_dir("macos-aarch64")).unwrap();
+    std::fs::create_dir_all(platform_dir("macos-27-aarch64")).unwrap();
     for entry in std::fs::read_dir(&linux).unwrap() {
         let path = entry.unwrap().path();
         let mut report: serde_json::Value =
             serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
-        report["platform"] = serde_json::json!({"os": "macos", "arch": "aarch64"});
+        report["platform"] =
+            serde_json::json!({"os": "macos", "os_version": "27", "arch": "aarch64"});
         std::fs::write(
-            platform_dir("macos-aarch64").join(path.file_name().unwrap()),
+            platform_dir("macos-27-aarch64").join(path.file_name().unwrap()),
             report.to_string(),
         )
         .unwrap();
@@ -427,26 +438,32 @@ async fn test_dashboard_of_a_joint_run() {
     };
     let first = record().await;
     assert_eq!(first.runs.len(), 1);
-    assert_eq!(first.runs[0].id, "36918116203-1/macos-aarch64");
+    assert_eq!(first.runs[0].id, "36918116203-1/macos-27-aarch64");
 
-    std::fs::create_dir_all(platform_dir("linux-x86_64")).unwrap();
+    std::fs::create_dir_all(platform_dir("linux-ubuntu26.04-x86_64")).unwrap();
     for entry in std::fs::read_dir(&linux).unwrap() {
         let path = entry.unwrap().path();
         std::fs::copy(
             &path,
-            platform_dir("linux-x86_64").join(path.file_name().unwrap()),
+            platform_dir("linux-ubuntu26.04-x86_64").join(path.file_name().unwrap()),
         )
         .unwrap();
     }
     let joint = record().await;
     assert_eq!(joint.runs.len(), 1, "{:?}", joint.runs);
     let entry = &joint.runs[0];
-    assert_eq!(entry.id, "36918116203-1/linux-x86_64,macos-aarch64");
-    assert_eq!(entry.platforms, [key("linux-x86_64"), key("macos-aarch64")]);
+    assert_eq!(
+        entry.id,
+        "36918116203-1/linux-ubuntu26.04-x86_64,macos-27-aarch64"
+    );
+    assert_eq!(
+        entry.platforms,
+        [key("linux-ubuntu26.04-x86_64"), key("macos-27-aarch64")]
+    );
     assert_eq!((entry.summary.total, entry.summary.failed), (4, 0));
     let html = std::fs::read_to_string(paths.dashboard_file()).unwrap();
     assert!(
-        html.contains(r#"data-platforms="linux-x86_64 macos-aarch64""#),
+        html.contains(r#"data-platforms="linux-ubuntu26.04-x86_64 macos-27-aarch64""#),
         "{html}"
     );
 }

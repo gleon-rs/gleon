@@ -37,7 +37,7 @@ fn test_loads_and_clears_50k_case_reports_of_two_platforms() {
     // The real Flutter fixture (~2 KB), a pass: no images.
     let template: serde_json::Value = serde_json::from_slice(
         &fs::read(Path::new(env!("CARGO_MANIFEST_DIR")).join(
-            "tests/fixtures/cases/flutter-linux-x64/cases/linux-x86_64/test/goldens/counter_three_taps.json",
+            "tests/fixtures/cases/flutter-linux-x64/cases/linux-ubuntu26.04-x86_64/test/goldens/counter_three_taps.json",
         ))
         .unwrap(),
     )

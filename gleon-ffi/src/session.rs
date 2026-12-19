@@ -310,6 +310,7 @@ pub struct Session {
     pub integration: Integration,
     warned: AtomicBool,
     warned_origin: AtomicBool,
+    warned_os_version: AtomicBool,
 }
 
 /// What one comparison uses and whether it records a case report.
@@ -449,6 +450,7 @@ impl Session {
             integration: options.integration,
             warned: AtomicBool::new(false),
             warned_origin: AtomicBool::new(false),
+            warned_os_version: AtomicBool::new(false),
         }
     }
 
@@ -481,6 +483,13 @@ impl Session {
     pub fn unknown_origin_warning(&self, golden_uri: &str) -> Option<String> {
         (!self.warned_origin.swap(true, Ordering::Relaxed))
             .then(|| text::unknown_origin(golden_uri))
+    }
+
+    /// The warning, returned once per session, for a golden of another platform of this OS
+    /// (`origin`, typically another version of it) whose text differed but was not compared.
+    pub fn other_os_version_warning(&self, golden_uri: &str, origin: &str) -> Option<String> {
+        (!self.warned_os_version.swap(true, Ordering::Relaxed))
+            .then(|| text::other_os_version(golden_uri, origin, PlatformKey::host().as_str()))
     }
 
     /// The workspace of the canonical `golden` (which may be missing): the nearest directory
@@ -1035,7 +1044,19 @@ metrics:
         let plan = session(None).plan(&golden, None, vec![], None).unwrap();
         assert_eq!(plan.tracking, Tracking::Here);
 
-        let (_dir, root) = workspace(&config("{ os: ios }"), "a.png");
+        // Another version of this OS is another platform.
+        let other = crate::other_os_version();
+        let (_dir, root) = workspace(&config(&other), "a.png");
+        let plan = session(None)
+            .plan(&root.join("test/goldens/a.png"), None, vec![], None)
+            .unwrap();
+        assert_eq!(
+            plan.tracking,
+            Tracking::Elsewhere(PlatformKey::parse(&other).unwrap())
+        );
+
+        let ios = PlatformKey::parse("os=ios+os_version=27").unwrap();
+        let (_dir, root) = workspace(&config("{ os: ios, os_version: \"27\" }"), "a.png");
         let excluded = session(None)
             .plan(&root.join("test/goldens/skip_a.png"), None, vec![], None)
             .unwrap();
@@ -1051,14 +1072,16 @@ metrics:
         assert!(matches!(unmatched.membership, Membership::Unmatched));
         assert_eq!(
             unmatched.tracking,
-            Tracking::Elsewhere(PlatformKey::parse("ios").unwrap()),
+            Tracking::Elsewhere(ios.clone()),
             "unmatched: tracked like the rest of the workspace"
         );
         let golden = root.join("test/goldens/a.png");
         let plan = session(None).plan(&golden, None, vec![], None).unwrap();
+        assert_eq!(plan.tracking, Tracking::Elsewhere(ios.clone()));
         assert_eq!(
-            plan.tracking,
-            Tracking::Elsewhere(PlatformKey::parse("ios").unwrap())
+            ios.os(),
+            "ios",
+            "a key without an architecture names its OS"
         );
         assert_eq!(matched(plan).golden_path, "test/goldens/a.png");
 
@@ -1077,10 +1100,13 @@ metrics:
     #[test]
     fn test_a_fallback_platform_no_process_reports_is_a_config_error() {
         for (platform, needle) in [
-            ("macos-armv9", "architecture 'armv9'"),
-            ("beos-aarch64", "OS 'beos'"),
-            ("macos-aarch64-extra", "ambiguous"),
+            ("macos-27-armv9", "architecture 'armv9'"),
+            ("beos-1-aarch64", "OS 'beos'"),
+            ("macos-27-aarch64-extra", "ambiguous"),
             ("{ arch: aarch64 }", "platform.os is required"),
+            // Every version of an OS draws text its own way: the platform names its version.
+            ("macos-aarch64", "an OS version is required"),
+            ("{ os: linux, arch: x86_64 }", "an OS version is required"),
         ] {
             let yaml = format!(
                 "required_version: \">=0.1.0\"\nfallback_platform: {platform}\n\

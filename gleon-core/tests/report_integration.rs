@@ -100,7 +100,7 @@ fn test_reports_of_a_real_flutter_run() {
         "main",
         None,
         &cases,
-        &PlatformKey::parse("linux-x86_64").unwrap(),
+        &PlatformKey::parse("linux-ubuntu26.04-x86_64").unwrap(),
     );
     assert_eq!((entry.summary.total, entry.summary.failed), (2, 0));
     assert!(entry.failures.is_empty(), "passing tests are only counted");
@@ -117,7 +117,7 @@ fn test_reports_and_approval_of_a_real_flutter_failure() {
     // The report as the integration wrote it (macOS, metrics off), verbatim.
     copy_run(&fixtures().join("cases/flutter-macos-missing"), &run);
     let candidate =
-        run.join("artifacts/macos-aarch64/test/goldens/counter_three_taps/candidate.png");
+        run.join("artifacts/macos-27-aarch64/test/goldens/counter_three_taps/candidate.png");
     let root = temp.path().join("app");
     let ctx = ResolvedContext::from_options(&ContextOptions::default(), &root).unwrap();
     init_workspace(&ctx, None).unwrap();
@@ -137,17 +137,17 @@ fn test_reports_and_approval_of_a_real_flutter_failure() {
     );
     assert!(html.contains("New screenshot (360x640)"));
     assert!(html.contains(
-        "src=\"artifacts&#x2f;macos-aarch64&#x2f;test&#x2f;goldens&#x2f;counter_three_taps&#x2f;candidate.png\""
+        "src=\"artifacts&#x2f;macos-27-aarch64&#x2f;test&#x2f;goldens&#x2f;counter_three_taps&#x2f;candidate.png\""
     ));
 
     let approved = approve_workspace(&ctx, &[], std::slice::from_ref(&run), None).unwrap();
     assert_eq!(
         approved_names(&approved),
-        ["macos-aarch64/test/goldens/counter_three_taps"]
+        ["macos-27-aarch64/test/goldens/counter_three_taps"]
     );
     assert_eq!(
         fs::read(root.join("test/goldens/counter_three_taps.png")).unwrap(),
-        stamped(&fs::read(candidate).unwrap(), "macos-aarch64"),
+        stamped(&fs::read(candidate).unwrap(), "macos-27-aarch64"),
         "the candidate, recorded on macOS"
     );
 }
@@ -175,7 +175,7 @@ fn copy_run(from: &Path, to: &Path) {
 }
 
 /// A run of the Flutter example on macOS whose workspace names another `fallback_platform`
-/// (`linux-x86_64`): the golden compared with text ignored passed, and kept nothing. The reports
+/// (`linux-ubuntu26.04-x86_64`): the golden compared with text ignored passed, and kept nothing. The reports
 /// name the golden, and a pass has nothing to approve.
 #[test]
 fn test_a_run_on_another_platform_than_the_fallback() {
@@ -206,7 +206,7 @@ fn test_a_run_on_another_platform_than_the_fallback() {
     );
     assert!(
         xml.contains(
-            r#"<testcase name="test&#x2f;goldens&#x2f;counter_initial" classname="macos-aarch64" file="test&#x2f;goldens&#x2f;counter_initial.png">"#
+            r#"<testcase name="test&#x2f;goldens&#x2f;counter_initial" classname="macos-27-aarch64" file="test&#x2f;goldens&#x2f;counter_initial.png">"#
         ),
         "{xml}"
     );
@@ -303,14 +303,15 @@ fn test_reports_of_two_platforms_in_one_run() {
     let run = temp.path().join("latest");
     fs::create_dir_all(&run).unwrap();
     copy_tree(&fixtures().join("cases/flutter-linux-x64"), &run);
-    let linux = run.join("cases/linux-x86_64/test/goldens");
-    let macos = run.join("cases/macos-aarch64/test/goldens");
+    let linux = run.join("cases/linux-ubuntu26.04-x86_64/test/goldens");
+    let macos = run.join("cases/macos-27-aarch64/test/goldens");
     fs::create_dir_all(&macos).unwrap();
     for entry in fs::read_dir(&linux).unwrap() {
         let path = entry.unwrap().path();
         let mut report: serde_json::Value =
             serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
-        report["platform"] = serde_json::json!({"os": "macos", "arch": "aarch64"});
+        report["platform"] =
+            serde_json::json!({"os": "macos", "os_version": "27", "arch": "aarch64"});
         fs::write(macos.join(path.file_name().unwrap()), report.to_string()).unwrap();
     }
 
@@ -325,17 +326,17 @@ fn test_reports_of_two_platforms_in_one_run() {
     assert_eq!(
         keys,
         [
-            "linux-x86_64/test/goldens/counter_initial",
-            "macos-aarch64/test/goldens/counter_initial",
-            "linux-x86_64/test/goldens/counter_three_taps",
-            "macos-aarch64/test/goldens/counter_three_taps",
+            "linux-ubuntu26.04-x86_64/test/goldens/counter_initial",
+            "macos-27-aarch64/test/goldens/counter_initial",
+            "linux-ubuntu26.04-x86_64/test/goldens/counter_three_taps",
+            "macos-27-aarch64/test/goldens/counter_three_taps",
         ]
     );
 
     ReportGenerator::generate_all(&run, &cases).unwrap();
     let xml = fs::read_to_string(run.join("junit.xml")).unwrap();
     assert!(xml.contains(r#"tests="4" failures="0""#), "{xml}");
-    for platform in ["linux-x86_64", "macos-aarch64"] {
+    for platform in ["linux-ubuntu26.04-x86_64", "macos-27-aarch64"] {
         assert!(
             xml.contains(&format!(
                 r#"<testcase name="test&#x2f;goldens&#x2f;counter_initial" classname="{platform}""#
@@ -345,7 +346,7 @@ fn test_reports_of_two_platforms_in_one_run() {
     }
     let md = fs::read_to_string(run.join("report.md")).unwrap();
     assert!(md.contains("**Total Tests:** 4\n**Failed:** 0"), "{md}");
-    for platform in ["linux-x86_64", "macos-aarch64"] {
+    for platform in ["linux-ubuntu26.04-x86_64", "macos-27-aarch64"] {
         assert!(
             md.contains(&format!(
                 "| test/goldens/counter_three_taps ({platform}) | test/goldens/counter_three_taps.png | ✅ Pass |"
@@ -374,14 +375,14 @@ fn test_two_platforms_of_different_runs_in_one_latest() {
     assert_eq!(
         keyed,
         [
-            "linux-x86_64/test/goldens/counter_initial",
-            "macos-aarch64/test/goldens/counter_initial",
-            "linux-x86_64/test/goldens/counter_three_taps",
+            "linux-ubuntu26.04-x86_64/test/goldens/counter_initial",
+            "macos-27-aarch64/test/goldens/counter_initial",
+            "linux-ubuntu26.04-x86_64/test/goldens/counter_three_taps",
         ]
     );
     assert_eq!(cases.run_id(), None, "two runs");
-    let warning = "platforms come from different runs (linux-x86_64: 36918116203-1, \
-                   macos-aarch64: fallback-fixture-1): set one GLEON_RUN_ID for every platform \
+    let warning = "platforms come from different runs (linux-ubuntu26.04-x86_64: 36918116203-1, \
+                   macos-27-aarch64: fallback-fixture-1): set one GLEON_RUN_ID for every platform \
                    to read them as one run";
     assert_eq!(cases.warnings(), [warning]);
 
@@ -390,13 +391,13 @@ fn test_two_platforms_of_different_runs_in_one_latest() {
     assert!(md.contains("**Total Tests:** 3\n**Failed:** 0"), "{md}");
     assert!(md.contains("platforms come from different runs"), "{md}");
     assert!(
-        md.contains("| test/goldens/counter_initial (macos-aarch64) |"),
+        md.contains("| test/goldens/counter_initial (macos-27-aarch64) |"),
         "{md}"
     );
     let xml = fs::read_to_string(run.join("junit.xml")).unwrap();
     assert!(
         xml.contains(
-            r#"<testcase name="test&#x2f;goldens&#x2f;counter_initial" classname="macos-aarch64""#
+            r#"<testcase name="test&#x2f;goldens&#x2f;counter_initial" classname="macos-27-aarch64""#
         ),
         "{xml}"
     );
@@ -428,24 +429,26 @@ fn test_approve_writes_the_goldens_of_the_fallback_platform_only() {
     let approved = approve_workspace(&ctx, &[], std::slice::from_ref(&run), None).unwrap();
     assert_eq!(
         approved_names(&approved),
-        ["macos-aarch64/test/goldens/counter_three_taps"]
+        ["macos-27-aarch64/test/goldens/counter_three_taps"]
     );
     assert!(
         approved
             .warnings
             .last()
-            .is_some_and(|skipped| skipped.contains("linux-x86_64/test/goldens/counter_three_taps")),
+            .is_some_and(|skipped| skipped
+                .contains("linux-ubuntu26.04-x86_64/test/goldens/counter_three_taps")),
         "{:?}",
         approved.warnings
     );
     assert_eq!(
         fs::read(root.join(format!("{name}.png"))).unwrap(),
         stamped(
-            &fs::read(run.join(format!("artifacts/macos-aarch64/{name}/candidate.png"))).unwrap(),
-            "macos-aarch64"
+            &fs::read(run.join(format!("artifacts/macos-27-aarch64/{name}/candidate.png")))
+                .unwrap(),
+            "macos-27-aarch64"
         )
     );
-    assert!(!root.join("test/goldens/linux-x86_64").exists());
+    assert!(!root.join("test/goldens/linux-ubuntu26.04-x86_64").exists());
 }
 
 /// Every committed case report fixture is a valid report of this schema version.

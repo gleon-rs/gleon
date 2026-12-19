@@ -1,5 +1,5 @@
 {
-  "schema_version": 5,
+  "schema_version": 6,
   "name": "test/goldens/counter_three_taps",
   "golden": {
     "path": "test/goldens/counter_three_taps.png",
@@ -19,6 +19,7 @@
   },
   "platform": {
     "os": "linux",
+    "os_version": "ubuntu26.04",
     "arch": "x86_64"
   },
   "test": {

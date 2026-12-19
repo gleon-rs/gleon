@@ -1,7 +1,8 @@
-# Goldens recorded on macOS: other platforms fall back to them.
+# Goldens recorded on macOS 27: other platforms fall back to them.
 required_version: ">=0.1.0"
 fallback_platform:
   os: macos
+  os_version: "27"
   arch: aarch64
 screenshots:
   - include:
