@@ -20,7 +20,7 @@ use gleon_model::{
     },
     compare::{self, Compared},
     config::ArtifactsDir,
-    platform::{PlatformConfig, PlatformKey},
+    platform::{PlatformConfig, PlatformInfo, PlatformKey},
     tolerance::Tolerance,
 };
 use thiserror::Error;
@@ -429,6 +429,7 @@ pub fn run_diff(
             tool: CLI_TOOL.to_owned(),
             tool_version: env!("CARGO_PKG_VERSION").to_owned(),
             renderer: context.platform.renderer.clone(),
+            host_os: host_os(&context.platform),
         },
         platform: platform_of(&context.platform),
         platform_key: &platform_key,
@@ -476,6 +477,16 @@ pub fn run_diff(
         failed_tests,
         runs_dir,
     })
+}
+
+/// The OS the candidates are rendered on, in full (`macOS 27.3 (26C62)`), when the platform of the
+/// run is this host's OS and version: a run under `--os` or `--os-version` names another one.
+fn host_os(platform: &PlatformInfo) -> Option<String> {
+    let is_host = platform.os == gleon_model::platform::HOST_OS
+        && platform.os_version.as_deref() == gleon_model::platform::host_os_version();
+    is_host
+        .then(|| gleon_model::os_version::host().detail.clone())
+        .flatten()
 }
 
 #[cfg(all(test, not(miri)))]
@@ -737,6 +748,7 @@ mod tests {
         let foreign = ResolvedContext {
             platform: PlatformInfo {
                 os: "freebsd".to_owned(),
+                os_version: None,
                 arch: Some("riscv64".to_owned()),
                 renderer: None,
                 labels: std::collections::BTreeMap::new(),
@@ -786,6 +798,7 @@ mod tests {
         let foreign = ResolvedContext {
             platform: PlatformInfo {
                 os: "freebsd".to_owned(),
+                os_version: None,
                 arch: Some("riscv64".to_owned()),
                 renderer: None,
                 labels: std::collections::BTreeMap::new(),
@@ -1196,6 +1209,7 @@ mod tests {
             base_dir: base_path.to_path_buf(),
             platform: PlatformInfo {
                 os: "linux".to_string(),
+                os_version: None,
                 arch: Some("x86_64".to_string()),
                 renderer: None,
                 labels: std::collections::BTreeMap::new(),

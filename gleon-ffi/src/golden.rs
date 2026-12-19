@@ -368,6 +368,7 @@ fn judge(call: &Call<'_>, Timed { comparison, native }: Timed) -> Finished {
     match compared {
         Compared::Match { metrics, regions } => {
             let unknown_origin = call.unknown_origin_warning(&metrics);
+            let other_version = call.other_version_warning(&metrics);
             call.finish(
                 CaseOutcome::Match,
                 Details {
@@ -380,6 +381,7 @@ fn judge(call: &Call<'_>, Timed { comparison, native }: Timed) -> Finished {
             )
             .warn(clamped_masks(uri, clamped))
             .warn(unknown_origin)
+            .warn(other_version)
         }
         Compared::DimensionMismatch {
             golden,
@@ -617,19 +619,47 @@ impl Call<'_> {
     /// The warning of a golden the `fallback_platform` compares although another platform
     /// recorded it, unless `GLEON_REQUIRE_CANONICAL` compares it as its own.
     fn non_canonical_warning(&self) -> Option<String> {
+        self.non_canonical_origin()
+            .map(|platform| text::non_canonical(self.request.golden_uri, platform.as_str()))
+    }
+
+    /// The platform that recorded a golden the `fallback_platform` compares although it is
+    /// another one, unless `GLEON_REQUIRE_CANONICAL` compares it as its own.
+    fn non_canonical_origin(&self) -> Option<&PlatformKey> {
         match &self.origin {
             Origin::Stamped(platform)
                 if self.plan.tracking == Tracking::Here
                     && !self.plan.requires_canonical
                     && platform != PlatformKey::host() =>
             {
-                Some(text::non_canonical(
-                    self.request.golden_uri,
-                    platform.as_str(),
-                ))
+                Some(platform)
             }
             _ => None,
         }
+    }
+
+    /// The warning (once per session) of a pass whose text differed but was not compared because
+    /// another platform of this OS recorded the golden, typically another version of it
+    /// (`macos-26-aarch64` on `macos-27-aarch64`): each version of an OS draws text its own way,
+    /// so the default leaves it out, and without the warning the pass hides the difference
+    /// silently. An explicit text tolerance is the integration's choice; update mode says what it
+    /// kept ([`Self::kept_warning`]), and on the `fallback_platform`
+    /// [`Self::non_canonical_warning`] already names the golden.
+    fn other_version_warning(&self, metrics: &Metrics) -> Option<String> {
+        let origin = self.origin.elsewhere()?;
+        let text_differs = metrics.text().is_some_and(|text| text.diff_pixels > 0);
+        let warns = self.request.mode == Mode::Compare
+            && self.plan.text.is_none()
+            && !self.plan.requires_canonical
+            && self.non_canonical_origin().is_none()
+            && origin.os() == PlatformKey::host().os()
+            && text_differs;
+        warns
+            .then(|| {
+                self.session
+                    .other_os_version_warning(self.request.golden_uri, origin.as_str())
+            })
+            .flatten()
     }
 
     /// What update mode does with the existing `golden` given `candidate`: the
@@ -865,6 +895,7 @@ impl Call<'_> {
                 tool: integration.tool.clone(),
                 tool_version: integration.tool_version.clone(),
                 renderer: integration.renderer.clone(),
+                host_os: gleon_model::os_version::host().detail.clone(),
             },
             platform: PlatformConfig::host(),
             test: self.request.test_name.map(|name| TestInfo {
@@ -965,7 +996,10 @@ mod tests {
     use std::path::PathBuf;
 
     use gleon_engine::config::Dimension;
-    use gleon_model::case::CaseReport;
+    use gleon_model::{
+        case::CaseReport,
+        platform::{HOST_ARCH, host_os_version},
+    };
     use image::{DynamicImage, ImageFormat, Rgba};
 
     use super::*;
@@ -1548,13 +1582,23 @@ screenshots:
         );
     }
 
-    /// A platform other than this one.
+    /// A platform other than this one, of another OS.
     fn foreign_platform() -> &'static str {
         if cfg!(target_os = "linux") {
-            "windows-x86_64"
+            "windows-11-x86_64"
         } else {
-            "linux-x86_64"
+            "linux-ubuntu26.04-x86_64"
         }
+    }
+
+    /// Another version of this process's OS, on its architecture: `macos-1-aarch64` on macOS 27.
+    fn other_os_version() -> String {
+        let version = if host_os_version() == Some("1") {
+            "2"
+        } else {
+            "1"
+        };
+        format!("{}-{version}-{HOST_ARCH}", PlatformKey::host().os())
     }
 
     /// Text on white with one line of text in its first tile: the golden, one pixel of noise in
@@ -1966,6 +2010,82 @@ screenshots:
         );
         assert_eq!(chosen.verdict, Verdict::Match, "{}", chosen.message);
         assert!(chosen.warning.is_empty(), "{}", chosen.warning);
+    }
+
+    /// A pass that ignored text because another version of this OS recorded the golden says so
+    /// once per session, only when the text differed. Where another warning already names the
+    /// golden (on the `fallback_platform`, in update mode) it adds nothing, and goldens of
+    /// another OS ignore text quietly, as always.
+    #[test]
+    fn test_a_pass_against_another_os_version_warns_once_when_text_differs() {
+        let images = TextImages::new();
+        let other = other_os_version();
+        let host = PlatformKey::host().as_str();
+        let warning = text::other_os_version("goldens/a.png", &other, host);
+        let glyph = |fixture: &Fixture, session: &Session| {
+            let finished =
+                fixture.compare_raw(session, &images.glyph, None, images.regions.clone(), None);
+            assert_eq!(finished.verdict, Verdict::Match, "{}", finished.message);
+            finished.warning
+        };
+
+        // Unstamped, assumed recorded on the `fallback_platform`: another version of this OS.
+        let fixture = images.fixture(&other);
+        let session = fixture.session(None);
+        let same =
+            fixture.compare_raw(&session, &images.golden, None, images.regions.clone(), None);
+        assert_eq!(same.verdict, Verdict::Match, "{}", same.message);
+        assert!(
+            same.warning.is_empty(),
+            "the text is the same: {}",
+            same.warning
+        );
+        assert_eq!(glyph(&fixture, &session), warning);
+        assert!(glyph(&fixture, &session).is_empty(), "once per session");
+        let case = fixture.case();
+        assert_eq!(
+            case.source.host_os,
+            gleon_model::os_version::host().detail.clone()
+        );
+
+        // Stamped by it, without a `fallback_platform`: the same.
+        let fixture = images.fixture_without_fallback();
+        fixture.stamp_golden(&other);
+        assert_eq!(glyph(&fixture, &fixture.session(None)), warning);
+
+        // On the `fallback_platform` the stamp draws its own warning only.
+        let fixture = images.fixture(host);
+        fixture.stamp_golden(&other);
+        assert_eq!(
+            glyph(&fixture, &fixture.session(None)),
+            text::non_canonical("goldens/a.png", &other)
+        );
+
+        // Another OS, or an explicit text tolerance: no warning.
+        let fixture = images.fixture(foreign_platform());
+        assert!(glyph(&fixture, &fixture.session(None)).is_empty());
+        let fixture = images.fixture(&other);
+        let chosen = fixture.compare_raw(
+            &fixture.session(None),
+            &images.glyph,
+            None,
+            images.regions.clone(),
+            Some(TextTolerance::DEFAULT),
+        );
+        assert_eq!(chosen.verdict, Verdict::Match, "{}", chosen.message);
+        assert!(chosen.warning.is_empty(), "{}", chosen.warning);
+
+        // Update mode keeps the golden and says so, once.
+        let kept = fixture.update_with_text(
+            &fixture.session(None),
+            &images.glyph,
+            images.regions.clone(),
+        );
+        assert_eq!(kept.verdict, Verdict::Match, "{}", kept.message);
+        assert_eq!(
+            kept.warning,
+            text::kept_foreign("goldens/a.png", &other, &other)
+        );
     }
 
     /// A failure of a golden a rule covers names its case report (by its absolute path), which
@@ -2603,9 +2723,11 @@ screenshots:
     /// recorded there (`<dir>/<foreign>/test/goldens/a/`).
     fn write_foreign_case(fixture: &Fixture, dir: &str) -> (PathBuf, PathBuf) {
         let foreign = foreign_platform();
-        let (os, arch) = foreign.split_once('-').unwrap();
+        let [os, os_version, arch] = foreign.split('-').collect::<Vec<_>>()[..] else {
+            panic!("{foreign}");
+        };
         let mut report = fixture.case_json();
-        report["platform"] = serde_json::json!({"os": os, "arch": arch});
+        report["platform"] = serde_json::json!({"os": os, "os_version": os_version, "arch": arch});
         let images = format!("{dir}/{foreign}/test/goldens/a");
         for field in ["golden", "candidate", "diff"] {
             report["artifacts"][field] = format!("{images}/{field}.png").into();

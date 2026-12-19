@@ -262,6 +262,18 @@ pub fn unknown_origin(golden_uri: &str) -> String {
     )
 }
 
+/// The warning, once per session, for a golden recorded on `origin`, another platform of this
+/// OS (`host`), typically another version of it, whose text differed but was not compared:
+/// every version of an OS draws text its own way.
+pub fn other_os_version(golden_uri: &str, origin: &str, host: &str) -> String {
+    format!(
+        "gleon: golden \"{golden_uri}\" was recorded on {origin}, and this is {host}: its text \
+         is not compared across versions of an OS (it differs here). Record it again with \
+         --update-goldens on the `fallback_platform`, or name {host} as the `fallback_platform` \
+         of .gleon/gleon.yaml to compare text here."
+    )
+}
+
 /// Where the failure artifacts of a failed comparison were written, and which of them shows the
 /// differences (`diff`: its file name, when the failure has a diff image).
 pub fn feedback(failures_dir: &str, diff: Option<&str>) -> String {

@@ -39,6 +39,8 @@ pub struct ContextOptions {
     pub config_path: Option<std::path::PathBuf>,
     /// OS platform override.
     pub os: Option<String>,
+    /// OS version platform override.
+    pub os_version: Option<String>,
     /// CPU architecture platform override.
     pub arch: Option<String>,
     /// Renderer platform override.
@@ -82,6 +84,7 @@ impl Default for ResolvedContext {
             config: None,
             platform: PlatformInfo {
                 os: "unknown".to_string(),
+                os_version: None,
                 arch: None,
                 renderer: None,
                 labels: std::collections::BTreeMap::new(),
@@ -150,6 +153,7 @@ impl ResolvedContext {
 
         let overrides = PlatformOverrides {
             os: options.os.as_deref(),
+            os_version: options.os_version.as_deref(),
             arch: options.arch.as_deref(),
             renderer: options.renderer.as_deref(),
             labels: &options.labels,

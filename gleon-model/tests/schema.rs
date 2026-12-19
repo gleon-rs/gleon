@@ -40,7 +40,7 @@ fn check(file: &str, schema: &schemars::Schema) {
 
 #[test]
 fn test_case_schema_is_current() {
-    check("case.v5.json", &schemars::schema_for!(CaseReport));
+    check("case.v6.json", &schemars::schema_for!(CaseReport));
 }
 
 #[test]
@@ -63,6 +63,7 @@ fn test_platform_fields_are_key_segments_in_the_schema() {
     };
     for pointer in [
         "/os/pattern",
+        "/os_version/pattern",
         "/arch/pattern",
         "/renderer/pattern",
         "/labels/propertyNames/pattern",
@@ -79,7 +80,14 @@ fn test_platform_fields_are_key_segments_in_the_schema() {
     let description = schema["$defs"]["PlatformConfig"]["description"]
         .as_str()
         .unwrap();
-    assert!(description.contains("os=<os>+arch=<arch>"), "{description}");
+    assert!(
+        description.contains("<os>-<os_version>-<arch>"),
+        "{description}"
+    );
+    assert!(
+        description.contains("os=<os>+os_version=<os_version>+arch=<arch>"),
+        "{description}"
+    );
 }
 
 /// The schema accepts the version gleon writes, and only that one: the file name and the bounds

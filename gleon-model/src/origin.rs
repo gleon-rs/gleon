@@ -2,7 +2,7 @@
 //! complete ([`is_complete_png`]), and the platform a golden was recorded on.
 //!
 //! The platform is kept in the PNG itself: a `tEXt` chunk with the keyword [`KEYWORD`] and the
-//! platform key (`macos-aarch64`) as its text.
+//! platform key (`macos-27-aarch64`) as its text.
 //!
 //! Decoders ignore text chunks, so a stamped golden shows the same pixels everywhere and stays one
 //! file next to the tests. Tools that strip ancillary chunks (PNG optimizers) drop the origin with

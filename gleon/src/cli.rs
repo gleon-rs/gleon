@@ -34,6 +34,11 @@ pub struct Cli {
     #[arg(long = "os", global = true)]
     pub os: Option<String>,
 
+    /// Override the OS version component of the platform context (e.g. 27 for macOS 27,
+    /// ubuntu26.04, 11 for Windows 11); detected for this host's OS
+    #[arg(long = "os-version", global = true)]
+    pub os_version: Option<String>,
+
     /// Override the CPU architecture component of the platform context (e.g. aarch64, `x86_64`)
     #[arg(long = "arch", global = true)]
     pub arch: Option<String>,
@@ -117,6 +122,7 @@ impl From<&Cli> for gleon_core::context::ContextOptions {
         Self {
             config_path: cli.config.clone(),
             os: cli.os.clone(),
+            os_version: cli.os_version.clone(),
             arch: cli.arch.clone(),
             renderer: cli.renderer.clone(),
             labels: cli.labels.clone(),

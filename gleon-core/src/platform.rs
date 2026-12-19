@@ -15,6 +15,8 @@ pub struct PlatformEnv {
     pub fallback_platform: Option<String>,
     /// `GLEON_OS` override.
     pub os: Option<String>,
+    /// `GLEON_OS_VERSION` override.
+    pub os_version: Option<String>,
     /// `GLEON_ARCH` override.
     pub arch: Option<String>,
     /// `GLEON_RENDERER` override.
@@ -29,6 +31,7 @@ impl PlatformEnv {
             platform: env.get_var("GLEON_PLATFORM"),
             fallback_platform: env.get_var("GLEON_FALLBACK_PLATFORM"),
             os: env.get_var("GLEON_OS"),
+            os_version: env.get_var("GLEON_OS_VERSION"),
             arch: env.get_var("GLEON_ARCH"),
             renderer: env.get_var("GLEON_RENDERER"),
         }
@@ -40,6 +43,8 @@ impl PlatformEnv {
 pub struct PlatformOverrides<'a> {
     /// OS override.
     pub os: Option<&'a str>,
+    /// OS version override (`27`, `ubuntu26.04`, `11`).
+    pub os_version: Option<&'a str>,
     /// CPU architecture override.
     pub arch: Option<&'a str>,
     /// Renderer identifier override.
@@ -65,6 +70,12 @@ impl PlatformResolver {
         {
             conflicts.push("OS");
         }
+        if overrides.os_version.is_some()
+            || env.os_version.is_some()
+            || env_fields.is_some_and(|f| f.os_version.is_some())
+        {
+            conflicts.push("OS version");
+        }
         if overrides.arch.is_some()
             || env.arch.is_some()
             || env_fields.is_some_and(|f| f.arch.is_some())
@@ -88,7 +99,9 @@ impl PlatformResolver {
     }
 
     /// Resolves the final platform identity by merging all sources.
-    /// Priority per field: env > CLI > config > auto-detect (os/arch only).
+    /// Priority per field: env > CLI > config > auto-detect (OS, OS version and architecture).
+    /// The OS version is detected only for this host's OS (after its aliases: `--os darwin` on
+    /// macOS keeps the detected version), so `--os ios` never gets the version of macOS.
     ///
     /// # Errors
     /// Returns `PlatformError::ParseError` if `env.platform` fails to parse,
@@ -108,7 +121,14 @@ impl PlatformResolver {
         env: &PlatformEnv,
         config: Option<&PlatformConfig>,
     ) -> Result<PlatformInfo, PlatformError> {
-        const RESERVED_KEYS: &[&str] = &["os", "platform", "arch", "architecture", "renderer"];
+        const RESERVED_KEYS: &[&str] = &[
+            "os",
+            "os_version",
+            "platform",
+            "arch",
+            "architecture",
+            "renderer",
+        ];
 
         // Parse GLEON_PLATFORM if set
         let env_fields = match env
@@ -127,6 +147,7 @@ impl PlatformResolver {
 
             return Ok(PlatformInfo {
                 os: canonical_opaque_segment(opaque_val)?,
+                os_version: None,
                 arch: None,
                 renderer: None,
                 labels: BTreeMap::new(),
@@ -148,6 +169,7 @@ impl PlatformResolver {
 
             return Ok(PlatformInfo {
                 os: canonical_opaque_segment(opaque_val)?,
+                os_version: None,
                 arch: None,
                 renderer: None,
                 labels: BTreeMap::new(),
@@ -168,7 +190,30 @@ impl PlatformResolver {
                 }
             })
             .unwrap_or_else(|| gleon_model::platform::HOST_OS.to_owned());
-        let resolved_os = validate_segment(&raw_os)?.into_owned();
+        // Under its canonical name before it decides whether the detected version applies.
+        let resolved_os =
+            gleon_model::platform::canonical_os(&validate_segment(&raw_os)?).into_owned();
+
+        let resolved_os_version = env
+            .os_version
+            .clone()
+            .or_else(|| env_fields.as_ref().and_then(|f| f.os_version.clone()))
+            .or_else(|| overrides.os_version.map(String::from))
+            .or_else(|| {
+                if let Some(PlatformConfig::Structured(fields)) = active_config {
+                    fields.os_version.clone()
+                } else {
+                    None
+                }
+            })
+            .or_else(|| {
+                (resolved_os == gleon_model::platform::HOST_OS)
+                    .then(gleon_model::platform::host_os_version)
+                    .flatten()
+                    .map(str::to_owned)
+            })
+            .map(|version| validate_segment(&version).map(std::borrow::Cow::into_owned))
+            .transpose()?;
 
         let raw_arch = env
             .arch
@@ -251,7 +296,8 @@ impl PlatformResolver {
         // Flags and config values are read under their canonical names, like parsed ones
         // (`--os darwin --arch arm64` is `macos-aarch64`).
         Ok(PlatformInfo {
-            os: gleon_model::platform::canonical_os(&resolved_os).into_owned(),
+            os: resolved_os,
+            os_version: resolved_os_version,
             arch: resolved_arch
                 .map(|arch| gleon_model::platform::canonical_arch(&arch).into_owned()),
             renderer: resolved_renderer,
@@ -290,6 +336,7 @@ mod tests {
         let res = PlatformResolver::resolve(
             &PlatformOverrides {
                 os: None,
+                os_version: None,
                 arch: None,
                 renderer: None,
                 labels: &[],
@@ -305,6 +352,7 @@ mod tests {
         let res_conflict = PlatformResolver::resolve(
             &PlatformOverrides {
                 os: None,
+                os_version: None,
                 arch: Some("x86_64"),
                 renderer: None,
                 labels: &[],
@@ -324,6 +372,7 @@ mod tests {
     fn test_resolve_precedence() {
         let config = PlatformConfig::Structured(PlatformFields {
             os: Some("config-os".to_string()),
+            os_version: None,
             arch: Some("config-arch".to_string()),
             renderer: Some("config-renderer".to_string()),
             labels: None,
@@ -334,6 +383,7 @@ mod tests {
         let res = PlatformResolver::resolve(
             &PlatformOverrides {
                 os: None,
+                os_version: None,
                 arch: None,
                 renderer: None,
                 labels: &[],
@@ -351,6 +401,7 @@ mod tests {
         let res = PlatformResolver::resolve(
             &PlatformOverrides {
                 os: Some("cli-os"),
+                os_version: None,
                 arch: Some("cli-arch"),
                 renderer: Some("cli-renderer"),
                 labels: &[],
@@ -372,6 +423,7 @@ mod tests {
         let res = PlatformResolver::resolve(
             &PlatformOverrides {
                 os: Some("cli-os"),
+                os_version: None,
                 arch: Some("cli-arch"),
                 renderer: Some("cli-renderer"),
                 labels: &[],
@@ -396,6 +448,7 @@ mod tests {
         let res = PlatformResolver::resolve(
             &PlatformOverrides {
                 os: Some("cli-os"),
+                os_version: None,
                 arch: Some("cli-arch"),
                 renderer: Some("cli-renderer"),
                 labels: &[],
@@ -419,6 +472,7 @@ mod tests {
         let res = PlatformResolver::resolve(
             &PlatformOverrides {
                 os: None,
+                os_version: None,
                 arch: None,
                 renderer: None,
                 labels: &[],
@@ -440,6 +494,7 @@ mod tests {
         let res = PlatformResolver::resolve(
             &PlatformOverrides {
                 os: None,
+                os_version: None,
                 arch: None,
                 renderer: None,
                 labels: &[],
@@ -459,6 +514,7 @@ mod tests {
         let res = PlatformResolver::resolve(
             &PlatformOverrides {
                 os: None,
+                os_version: None,
                 arch: None,
                 renderer: None,
                 labels: &labels,
@@ -477,6 +533,7 @@ mod tests {
         let res_syn = PlatformResolver::resolve(
             &PlatformOverrides {
                 os: None,
+                os_version: None,
                 arch: None,
                 renderer: None,
                 labels: &labels_syn,
@@ -498,6 +555,7 @@ mod tests {
         let res = PlatformResolver::resolve(
             &PlatformOverrides {
                 os: None,
+                os_version: None,
                 arch: None,
                 renderer: None,
                 labels: &[],
@@ -517,6 +575,7 @@ mod tests {
         let res = PlatformResolver::resolve(
             &PlatformOverrides {
                 os: None,
+                os_version: None,
                 arch: None,
                 renderer: None,
                 labels: &labels,
@@ -534,6 +593,7 @@ mod tests {
         let res_mixed = PlatformResolver::resolve(
             &PlatformOverrides {
                 os: None,
+                os_version: None,
                 arch: None,
                 renderer: None,
                 labels: &labels_mixed,
@@ -552,6 +612,7 @@ mod tests {
     fn test_partial_env_config_merge() {
         let config = PlatformConfig::Structured(PlatformFields {
             os: Some("linux".to_string()),
+            os_version: None,
             arch: Some("x86_64".to_string()),
             renderer: Some("firefox".to_string()),
             labels: None,
@@ -566,6 +627,7 @@ mod tests {
         let res = PlatformResolver::resolve(
             &PlatformOverrides {
                 os: None,
+                os_version: None,
                 arch: None,
                 renderer: None,
                 labels: &[],
@@ -593,6 +655,7 @@ mod tests {
         let res = PlatformResolver::resolve(
             &PlatformOverrides {
                 os: None,
+                os_version: None,
                 arch: None,
                 renderer: None,
                 labels: &labels,
@@ -615,6 +678,7 @@ mod tests {
         let res = PlatformResolver::resolve(
             &PlatformOverrides {
                 os: None,
+                os_version: None,
                 arch: None,
                 renderer: None,
                 labels: &[],
@@ -635,6 +699,7 @@ mod tests {
         let res = PlatformResolver::resolve(
             &PlatformOverrides {
                 os: None,
+                os_version: None,
                 arch: Some("x86_64"),
                 renderer: None,
                 labels: &[],
@@ -659,6 +724,7 @@ mod tests {
         let res = PlatformResolver::resolve(
             &PlatformOverrides {
                 os: None,
+                os_version: None,
                 arch: None,
                 renderer: None,
                 labels: &labels,
@@ -684,6 +750,7 @@ mod tests {
         let res = PlatformResolver::resolve(
             &PlatformOverrides {
                 os: None,
+                os_version: None,
                 arch: None,
                 renderer: None,
                 labels: &[],
@@ -709,6 +776,7 @@ mod tests {
         let res = PlatformResolver::resolve(
             &PlatformOverrides {
                 os: None,
+                os_version: None,
                 arch: None,
                 renderer: None,
                 labels: &[],
@@ -723,5 +791,93 @@ mod tests {
         assert_eq!(info.arch, None);
         assert_eq!(info.renderer, None);
         assert!(info.labels.is_empty());
+    }
+
+    /// The OS version is detected for this host's OS only (after its aliases); any source names
+    /// another, in the order of the other fields. It is no label, and conflicts with an opaque
+    /// platform like the other fields.
+    #[test]
+    fn test_resolve_os_version() {
+        use gleon_model::platform::{HOST_OS, host_os_version};
+        let none = PlatformEnv::default();
+        let version = |overrides: PlatformOverrides<'_>, env: &PlatformEnv, config| {
+            PlatformResolver::resolve(&overrides, env, config)
+                .unwrap()
+                .os_version
+        };
+        let detected =
+            PlatformResolver::resolve(&PlatformOverrides::default(), &none, None).unwrap();
+        assert_eq!(detected.os, HOST_OS);
+        assert_eq!(detected.os_version.as_deref(), host_os_version());
+        assert_eq!(&detected.key().unwrap(), PlatformKey::host());
+
+        // An alias of this host's OS keeps the detected version; another OS has none.
+        let alias = if HOST_OS == "macos" {
+            "Darwin"
+        } else {
+            HOST_OS
+        };
+        let aliased = PlatformOverrides {
+            os: Some(alias),
+            ..PlatformOverrides::default()
+        };
+        assert_eq!(version(aliased, &none, None).as_deref(), host_os_version());
+        let ios = PlatformOverrides {
+            os: Some("ios"),
+            ..PlatformOverrides::default()
+        };
+        assert_eq!(version(ios, &none, None), None);
+
+        // `GLEON_OS_VERSION` > `GLEON_PLATFORM` > `--os-version` > config.
+        let config = PlatformConfig::Structured(PlatformFields {
+            os_version: Some("config".to_owned()),
+            ..PlatformFields::default()
+        });
+        let cli = PlatformOverrides {
+            os_version: Some("Cli"),
+            ..PlatformOverrides::default()
+        };
+        let gleon_platform = PlatformEnv {
+            platform: Some("os_version=platform".to_owned()),
+            ..PlatformEnv::default()
+        };
+        let env = PlatformEnv {
+            os_version: Some("env".to_owned()),
+            ..gleon_platform.clone()
+        };
+        assert_eq!(version(cli, &env, Some(&config)).as_deref(), Some("env"));
+        assert_eq!(
+            version(cli, &gleon_platform, Some(&config)).as_deref(),
+            Some("platform")
+        );
+        assert_eq!(version(cli, &none, Some(&config)).as_deref(), Some("cli"));
+        assert_eq!(
+            version(PlatformOverrides::default(), &none, Some(&config)).as_deref(),
+            Some("config")
+        );
+        let invalid = PlatformOverrides {
+            os_version: Some("2/7"),
+            ..PlatformOverrides::default()
+        };
+        assert!(PlatformResolver::resolve(&invalid, &none, None).is_err());
+
+        let labels = [("os_version".to_owned(), "27".to_owned())];
+        let labeled = PlatformOverrides {
+            labels: &labels,
+            ..PlatformOverrides::default()
+        };
+        assert!(matches!(
+            PlatformResolver::resolve(&labeled, &none, None),
+            Err(PlatformError::ReservedLabelKey(..))
+        ));
+        let opaque = PlatformOverrides {
+            os_version: Some("27"),
+            platform: Some("custom"),
+            ..PlatformOverrides::default()
+        };
+        let err = PlatformResolver::resolve(&opaque, &none, None)
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("OS version"), "{err}");
     }
 }

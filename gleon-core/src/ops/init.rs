@@ -10,7 +10,7 @@ use crate::{
     context::ContextError,
     ops::common::{CoreError, append_missing_gitignore_lines},
     paths::GleonPaths,
-    platform::{PlatformConfig, PlatformError, PlatformInfo},
+    platform::{PlatformConfig, PlatformError, PlatformFields, PlatformInfo},
 };
 
 /// Which `gleon.yaml` `gleon init` writes.
@@ -43,12 +43,13 @@ pub enum InitError {
     #[error("YAML serialization error: {0}")]
     Yaml(#[from] serde_yaml::Error),
 
-    /// The platform of the run names no OS and architecture a process reports, so the Flutter
-    /// template cannot name it as the platform that compares text.
+    /// The platform of the run names no OS, OS version and architecture a process reports, so
+    /// the Flutter template cannot name it as the platform that compares text.
     #[error(
         "the Flutter template names the platform of this run as the one that compares text \
-         (`fallback_platform`), but '{platform}' is not an OS and architecture a process reports \
-         ({reason}): run it without `--platform`, or with `--os` and `--arch`"
+         (`fallback_platform`), but '{platform}' is not an OS, OS version and architecture a \
+         process reports ({reason}): run it without `--platform`, or with `--os`, `--os-version` \
+         and `--arch`"
     )]
     FlutterPlatform {
         /// The platform of the run.
@@ -179,19 +180,38 @@ fn new_config(
     })
 }
 
-/// The OS and architecture of `platform` (its renderer and labels are no matter for the
-/// integrations that read `fallback_platform`), written as integrations read them
-/// (`macos-aarch64`).
+/// The OS, OS version and architecture of `platform` (its renderer and labels are no matter for
+/// the integrations that read `fallback_platform`), written as integrations read them
+/// (`macos-27-aarch64`); without an architecture as fields (`{os: macos, os_version: "27"}`),
+/// since an opaque `macos-27` would read as OS and architecture.
 ///
 /// # Errors
 /// Returns [`InitError::FlutterPlatform`] for a platform no process reports (`--platform
-/// my-env`): integrations would refuse the config.
+/// my-env`, or an OS gleon names no version of): integrations would refuse the config.
 fn flutter_platform(platform: &PlatformInfo) -> Result<PlatformConfig, InitError> {
-    let name = platform.arch.as_ref().map_or_else(
-        || platform.os.clone(),
-        |arch| format!("{}-{arch}", platform.os),
-    );
-    let config = PlatformConfig::Opaque(name.clone());
+    let identity = PlatformInfo {
+        os: platform.os.clone(),
+        os_version: platform.os_version.clone(),
+        arch: platform.arch.clone(),
+        renderer: None,
+        labels: std::collections::BTreeMap::new(),
+    };
+    let name = identity
+        .key()
+        .map_err(|reason| InitError::FlutterPlatform {
+            platform: platform.os.clone(),
+            reason,
+        })?
+        .to_string();
+    let config = if platform.arch.is_none() && platform.os_version.is_some() {
+        PlatformConfig::Structured(PlatformFields {
+            os: Some(identity.os),
+            os_version: identity.os_version,
+            ..PlatformFields::default()
+        })
+    } else {
+        PlatformConfig::Opaque(name.clone())
+    };
     match config.validate_host_names() {
         Ok(()) => Ok(config),
         Err(reason) => Err(InitError::FlutterPlatform {
@@ -332,6 +352,7 @@ mod tests {
             base_dir: temp.path().to_path_buf(),
             platform: PlatformInfo {
                 os: "linux".to_owned(),
+                os_version: Some("ubuntu26.04".to_owned()),
                 arch: Some("x86_64".to_owned()),
                 renderer: Some("skia".to_owned()),
                 labels: std::collections::BTreeMap::from([("theme".to_owned(), "dark".to_owned())]),
@@ -342,7 +363,7 @@ mod tests {
         assert_eq!(res.created, Some(Template::Flutter));
         let written = std::fs::read_to_string(&res.config_path).unwrap();
         assert!(
-            written.contains("fallback_platform: linux-x86_64\n"),
+            written.contains("fallback_platform: linux-ubuntu26.04-x86_64\n"),
             "{written}"
         );
         // Goldens are the baselines: no blobs, manifests or storage settings, only the runs.
@@ -356,5 +377,44 @@ mod tests {
         let again = init_workspace(&ctx, Some(Template::Generic)).unwrap();
         assert_eq!(again.created, None);
         assert_eq!(std::fs::read_to_string(&res.config_path).unwrap(), written);
+    }
+
+    /// The Flutter template names the platform with its OS version, as fields when it has no
+    /// architecture, and refuses one that names none.
+    #[test]
+    fn test_the_flutter_platform_names_its_os_version() {
+        let info = |os_version: Option<&str>, arch: Option<&str>| PlatformInfo {
+            os: "macos".to_owned(),
+            os_version: os_version.map(str::to_owned),
+            arch: arch.map(str::to_owned),
+            renderer: Some("impeller".to_owned()),
+            labels: std::collections::BTreeMap::new(),
+        };
+        assert_eq!(
+            flutter_platform(&info(Some("27"), Some("aarch64"))).unwrap(),
+            PlatformConfig::Opaque("macos-27-aarch64".to_owned())
+        );
+        let without_arch = flutter_platform(&info(Some("27"), None)).unwrap();
+        assert_eq!(
+            without_arch,
+            PlatformConfig::Structured(PlatformFields {
+                os: Some("macos".to_owned()),
+                os_version: Some("27".to_owned()),
+                ..PlatformFields::default()
+            })
+        );
+        assert_eq!(without_arch.key().unwrap(), "os=macos+os_version=27");
+        for platform in [info(None, Some("aarch64")), info(None, None)] {
+            let err = flutter_platform(&platform).unwrap_err().to_string();
+            assert!(
+                err.contains("an OS version is required") && err.contains("--os-version"),
+                "{err}"
+            );
+        }
+        let opaque = PlatformInfo {
+            os: "my-env".to_owned(),
+            ..info(None, None)
+        };
+        assert!(flutter_platform(&opaque).is_err());
     }
 }

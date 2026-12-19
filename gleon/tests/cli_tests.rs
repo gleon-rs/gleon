@@ -1046,7 +1046,7 @@ fn test_dotenv_loading_integration() -> Result<(), Box<dyn std::error::Error>> {
 /// `extra` fields, in run `run-1`.
 fn case(name: &str, outcome: &str, extra: serde_json::Value) -> serde_json::Value {
     let mut report = serde_json::json!({
-        "schema_version": 5,
+        "schema_version": 6,
         "name": name,
         "golden": {"path": format!("{name}.png"), "sha256": "1".repeat(64)},
         "candidate": {"sha256": "0".repeat(64)},
@@ -1068,17 +1068,17 @@ fn case(name: &str, outcome: &str, extra: serde_json::Value) -> serde_json::Valu
     report
 }
 
-/// Writes `reports` into `<dir>/.gleon/runs/latest/cases/<os>-<arch>/` (the key of their
-/// platform) and returns `cases/`.
+/// Writes `reports` into `<dir>/.gleon/runs/latest/cases/<key>/` (the key of their platform:
+/// `<os>-<arch>`, `<os>-<os_version>-<arch>`) and returns `cases/`.
 fn write_cases(dir: &std::path::Path, reports: &[serde_json::Value]) -> std::path::PathBuf {
     let cases = dir.join(".gleon/runs/latest/cases");
     for report in reports {
         let platform = &report["platform"];
-        let key = format!(
-            "{}-{}",
-            platform["os"].as_str().unwrap(),
-            platform["arch"].as_str().unwrap()
-        );
+        let key = ["os", "os_version", "arch"]
+            .into_iter()
+            .filter_map(|field| platform[field].as_str())
+            .collect::<Vec<_>>()
+            .join("-");
         let file = cases
             .join(key)
             .join(format!("{}.json", report["name"].as_str().unwrap()));
@@ -1425,7 +1425,7 @@ fn test_test_runs_the_command_as_one_run() {
     let run_id = run["run_id"].as_str().unwrap();
     assert!(run_id.starts_with("run-"), "{run}");
     assert_eq!(run["command"][1], "diff");
-    let host = format!("{}-{}", std::env::consts::OS, std::env::consts::ARCH);
+    let host = gleon_model::platform::PlatformKey::host().to_string();
     let report: serde_json::Value = serde_json::from_slice(
         &std::fs::read(latest.join("cases").join(host).join("shots/new.json")).unwrap(),
     )
@@ -1646,8 +1646,11 @@ fn test_test_in_a_monorepo_with_a_nested_workspace() {
     );
     // A report of an earlier run of this platform, left in the package.
     let mut stale = mismatch("test/goldens/old", 5);
-    stale["platform"] =
-        serde_json::json!({"os": std::env::consts::OS, "arch": std::env::consts::ARCH});
+    stale["platform"] = serde_json::json!({
+        "os": std::env::consts::OS,
+        "os_version": gleon_model::platform::host_os_version(),
+        "arch": std::env::consts::ARCH
+    });
     stale["run_id"] = "run-old".into();
     write_cases(&package, &[stale]);
 
@@ -1782,7 +1785,7 @@ fn test_test_report_approve_end_to_end() {
     };
 
     // The summary: the totals, each failure with its case report, what to run next.
-    let host = format!("{}-{}", std::env::consts::OS, std::env::consts::ARCH);
+    let host = gleon_model::platform::PlatformKey::host().to_string();
     run()
         .assert()
         .code(1)
@@ -1855,7 +1858,7 @@ fn test_approve_filters_by_platform() {
     copy_fixture("baseline_100x100.png", &dir.path().join("login/button.png"));
     copy_fixture("200x100.png", &dir.path().join("login/card.png"));
     common::copy_config(dir.path(), "config/login");
-    let host = format!("{}-{}", std::env::consts::OS, std::env::consts::ARCH);
+    let host = gleon_model::platform::PlatformKey::host().to_string();
     let joint = |args: &[&str]| {
         let mut cmd = gleon();
         cmd.current_dir(dir.path())
@@ -1901,7 +1904,7 @@ fn test_diffs_of_two_platforms_then_report() {
     let dir = init_temp_dir();
     copy_fixture("baseline_100x100.png", &dir.path().join("login/button.png"));
     common::copy_config(dir.path(), "config/login");
-    let host = format!("{}-{}", std::env::consts::OS, std::env::consts::ARCH);
+    let host = gleon_model::platform::PlatformKey::host().to_string();
     let latest = dir.path().join(".gleon/runs/latest");
     gleon()
         .current_dir(dir.path())

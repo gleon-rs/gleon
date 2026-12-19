@@ -150,6 +150,7 @@ pub fn new_run_id(now: DateTime<Utc>) -> RunId {
 pub fn platform_of(info: &PlatformInfo) -> PlatformConfig {
     PlatformConfig::Structured(PlatformFields {
         os: Some(info.os.clone()),
+        os_version: info.os_version.clone(),
         arch: info.arch.clone(),
         renderer: info.renderer.clone(),
         labels: (!info.labels.is_empty()).then(|| info.labels.clone()),
@@ -875,6 +876,7 @@ pub(crate) mod fixtures {
                 tool: "gleon_flutter".to_owned(),
                 tool_version: "0.1.0".to_owned(),
                 renderer: None,
+                host_os: None,
             },
             platform,
             test: None,
@@ -1583,12 +1585,14 @@ mod tests {
     fn test_platform_of_gives_the_manifest_key() {
         let opaque = PlatformInfo {
             os: "ci-box".to_owned(),
+            os_version: None,
             arch: None,
             renderer: None,
             labels: BTreeMap::new(),
         };
         let structured = PlatformInfo {
             os: "linux".to_owned(),
+            os_version: None,
             arch: Some("x86_64".to_owned()),
             renderer: Some("flutter-3.47".to_owned()),
             labels: [("theme".to_owned(), "dark".to_owned())].into(),

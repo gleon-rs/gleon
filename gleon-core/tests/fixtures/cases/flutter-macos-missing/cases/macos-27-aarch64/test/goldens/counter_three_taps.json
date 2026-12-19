@@ -1,5 +1,5 @@
 {
-  "schema_version": 5,
+  "schema_version": 6,
   "name": "test/goldens/counter_three_taps",
   "golden": {
     "path": "test/goldens/counter_three_taps.png"
@@ -16,6 +16,7 @@
   },
   "platform": {
     "os": "macos",
+    "os_version": "27",
     "arch": "aarch64"
   },
   "test": {
@@ -40,7 +41,7 @@
   "outcome": "missing",
   "regions": [],
   "artifacts": {
-    "candidate": ".gleon/runs/latest/artifacts/macos-aarch64/test/goldens/counter_three_taps/candidate.png"
+    "candidate": ".gleon/runs/latest/artifacts/macos-27-aarch64/test/goldens/counter_three_taps/candidate.png"
   },
   "timings_ms": {
     "total": 0.3

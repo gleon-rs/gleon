@@ -673,7 +673,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e35d6e78f4cebb90e51d543db8fe41528851d6deeef6ef21ebd4bfdc1e784776"
 dependencies = [
  "libc",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -1576,7 +1576,7 @@ dependencies = [
 
 [[package]]
 name = "gleon"
-version = "0.4.1"
+version = "0.5.0"
 dependencies = [
  "anyhow",
  "assert_cmd",
@@ -1604,7 +1604,7 @@ dependencies = [
 
 [[package]]
 name = "gleon-core"
-version = "0.4.1"
+version = "0.5.0"
 dependencies = [
  "base64 0.23.1",
  "bytes",
@@ -1640,7 +1640,7 @@ dependencies = [
 
 [[package]]
 name = "gleon-engine"
-version = "0.4.1"
+version = "0.5.0"
 dependencies = [
  "crc32fast",
  "hex",
@@ -1656,7 +1656,7 @@ dependencies = [
 
 [[package]]
 name = "gleon-ffi"
-version = "0.4.1"
+version = "0.5.0"
 dependencies = [
  "chrono",
  "crc32fast",
@@ -1669,7 +1669,7 @@ dependencies = [
 
 [[package]]
 name = "gleon-model"
-version = "0.4.1"
+version = "0.5.0"
 dependencies = [
  "chrono",
  "crc32fast",
@@ -1686,6 +1686,7 @@ dependencies = [
  "tempfile",
  "thiserror",
  "tracing",
+ "windows-version",
  "yaml_serde",
 ]
 
@@ -2693,7 +2694,7 @@ dependencies = [
  "once_cell",
  "socket2",
  "tracing",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -2916,7 +2917,7 @@ dependencies = [
  "errno",
  "libc",
  "linux-raw-sys",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -2973,7 +2974,7 @@ dependencies = [
  "security-framework",
  "security-framework-sys",
  "webpki-root-certs",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -3338,7 +3339,7 @@ dependencies = [
  "getrandom 0.4.3",
  "once_cell",
  "rustix",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -3788,7 +3789,7 @@ version = "0.1.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c2a7b1c03c876122aa43f3020e6c3c3ee5c05081c9a00739faf7503aeba10d22"
 dependencies = [
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -3882,6 +3883,15 @@ dependencies = [
  "windows_x86_64_gnu",
  "windows_x86_64_gnullvm",
  "windows_x86_64_msvc",
+]
+
+[[package]]
+name = "windows-version"
+version = "0.1.7"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e4060a1da109b9d0326b7262c8e12c84df67cc0dbc9e33cf49e01ccc2eb63631"
+dependencies = [
+ "windows-link",
 ]
 
 [[package]]

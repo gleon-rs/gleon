@@ -946,13 +946,17 @@ mod tests {
 
     const LINUX: &str = "linux-x86_64";
 
+    /// The platform of an integration on macOS 27 (`macos-27-aarch64`).
     fn macos() -> PlatformConfig {
         PlatformConfig::Structured(PlatformFields {
             os: Some("macos".to_owned()),
+            os_version: Some("27".to_owned()),
             arch: Some("aarch64".to_owned()),
             ..PlatformFields::default()
         })
     }
+
+    const MACOS: &str = "macos-27-aarch64";
 
     /// A config whose `fallback_platform` is `fallback` (YAML).
     fn tracked_on(fallback: &str) -> Option<GleonConfig> {
@@ -1426,10 +1430,13 @@ mod tests {
         );
 
         let res = approve_workspace(&ctx, &[], &[linux_run, macos_run], None).unwrap();
-        assert_eq!(approved(&res), ["linux-x86_64/a", "macos-aarch64/a"]);
+        assert_eq!(approved(&res), ["linux-x86_64/a", "macos-27-aarch64/a"]);
         let sha = |shade| hex::encode(Sha256::digest(png(shade)));
         assert_eq!(manifest_of(&ctx, LINUX, "a").hash.value(), sha(1));
-        assert_eq!(manifest_of(&ctx, "macos-aarch64", "a").hash.value(), sha(2));
+        assert_eq!(
+            manifest_of(&ctx, "macos-27-aarch64", "a").hash.value(),
+            sha(2)
+        );
     }
 
     /// One job of a CI matrix failed before comparing any golden: its run holds only the run
@@ -1535,7 +1542,7 @@ mod tests {
     #[test]
     fn test_approve_prefers_the_candidates_of_the_fallback_platform() {
         let (temp, mut ctx) = workspace();
-        ctx.config = tracked_on("macos-aarch64");
+        ctx.config = tracked_on(MACOS);
         let macos_run = temp.path().join("download/metrics-macos-arm64");
         let linux_run = temp.path().join("download/metrics-linux-x64");
         let windows_run = temp.path().join("download/metrics-windows-x64");
@@ -1594,20 +1601,17 @@ mod tests {
             approved(&res),
             [
                 "linux-x86_64/test/goldens/b",
-                "macos-aarch64/test/goldens/a"
+                "macos-27-aarch64/test/goldens/a"
             ]
         );
         assert_eq!(res.warnings, [skipped]);
         let golden = |name: &str| temp.path().join(format!("goldens/test/goldens/{name}.png"));
-        assert_eq!(
-            std::fs::read(golden("a")).unwrap(),
-            stamped(&png(1), "macos-aarch64")
-        );
+        assert_eq!(std::fs::read(golden("a")).unwrap(), stamped(&png(1), MACOS));
         assert_eq!(std::fs::read(golden("b")).unwrap(), stamped(&png(3), LINUX));
 
         // Without a candidate of the fallback platform, or without one, other platforms
         // disagreeing on a golden are a conflict.
-        for config in [tracked_on("macos-aarch64"), None] {
+        for config in [tracked_on(MACOS), None] {
             ctx.config = config;
             let err = approve_workspace(&ctx, &[], &[linux_run.clone(), windows_run.clone()], None)
                 .unwrap_err();
@@ -1624,7 +1628,7 @@ mod tests {
     #[test]
     fn test_approve_keeps_goldens_the_fallback_platform_passed() {
         let (temp, mut ctx) = workspace();
-        ctx.config = tracked_on("macos-aarch64");
+        ctx.config = tracked_on(MACOS);
         let macos_run = temp.path().join("download/metrics-macos-arm64");
         let linux_run = temp.path().join("download/metrics-linux-x64");
         let mut pass = report_on("test/goldens/a", CaseOutcome::Match, macos());
@@ -1664,14 +1668,14 @@ mod tests {
     }
 
     /// The fallback platform of integrations is matched the way gleon-ffi matches its host: by
-    /// OS, and by architecture when it names one. Renderer and labels do not count, nor does the
+    /// OS and OS version, and by architecture when it names one. Renderer and labels do not count, nor does the
     /// `GLEON_FALLBACK_PLATFORM` of the CLI, which integrations never read.
     #[test]
     fn test_approve_matches_the_fallback_platform_like_integrations() {
         for fallback in [
-            "{os: macos}",
-            "{os: macos, arch: aarch64, renderer: impeller}",
-            "macos-aarch64",
+            "{os: macos, os_version: \"27\"}",
+            "{os: macos, os_version: \"27\", arch: aarch64, renderer: impeller}",
+            "macos-27-aarch64",
         ] {
             let (temp, mut ctx) = workspace();
             ctx.config = tracked_on(fallback);
@@ -1696,14 +1700,41 @@ mod tests {
             let res = approve_workspace(&ctx, &[], &[run], None).unwrap();
             assert_eq!(
                 approved(&res),
-                ["macos-aarch64/test/goldens/a"],
+                ["macos-27-aarch64/test/goldens/a"],
                 "{fallback}"
             );
             assert_eq!(res.warnings.len(), 1, "{fallback}: {:?}", res.warnings);
             assert_eq!(
                 std::fs::read(temp.path().join("goldens/test/goldens/a.png")).unwrap(),
-                stamped(&png(1), "macos-aarch64"),
+                stamped(&png(1), MACOS),
                 "{fallback}"
+            );
+        }
+
+        // Another version of macOS is another platform: neither candidate is the canonical one.
+        for fallback in ["macos-26-aarch64", "{os: macos, arch: aarch64}"] {
+            let (temp, mut ctx) = workspace();
+            ctx.config = tracked_on(fallback);
+            let run = temp.path().join("download/metrics");
+            failed_case_on(
+                &run,
+                "test/goldens/a",
+                "gleon_flutter",
+                CaseOutcome::Mismatch,
+                &png(1),
+                macos(),
+            );
+            failed_case(
+                &run,
+                "test/goldens/a",
+                "gleon_flutter",
+                CaseOutcome::Mismatch,
+                &png(2),
+            );
+            let err = approve_workspace(&ctx, &[], &[run], None).unwrap_err();
+            assert!(
+                matches!(err, ApproveError::ConflictingCandidates { .. }),
+                "{fallback}: {err}"
             );
         }
     }
@@ -1831,7 +1862,7 @@ mod tests {
     fn test_approve_removes_redundant_override_when_matching_fallback() {
         let (temp, mut ctx) = workspace();
         let gleon_dir = temp.path().join(".gleon");
-        let macos_key = "macos-aarch64";
+        let macos_key = "macos-27-aarch64";
         ctx.fallback_platform_key = Some(PlatformKey::parse(macos_key).unwrap());
 
         let candidate = png(5);
@@ -1895,10 +1926,13 @@ mod tests {
         );
 
         let res = approve_workspace(&ctx, &[], &[], None).unwrap();
-        assert_eq!(approved(&res), ["linux-x86_64/a", "macos-aarch64/a"]);
+        assert_eq!(approved(&res), ["linux-x86_64/a", "macos-27-aarch64/a"]);
         let sha = |shade| hex::encode(Sha256::digest(png(shade)));
         assert_eq!(manifest_of(&ctx, LINUX, "a").hash.value(), sha(1));
-        assert_eq!(manifest_of(&ctx, "macos-aarch64", "a").hash.value(), sha(2));
+        assert_eq!(
+            manifest_of(&ctx, "macos-27-aarch64", "a").hash.value(),
+            sha(2)
+        );
     }
 
     /// Two platforms rendering one shared golden differently: the error names both candidate
@@ -1937,7 +1971,7 @@ mod tests {
         };
         assert_eq!(
             (first_platform.as_str(), second_platform.as_str()),
-            ("linux-x86_64", "macos-aarch64")
+            ("linux-x86_64", "macos-27-aarch64")
         );
         assert_eq!(conflict, name);
         assert_ne!(first, second);
@@ -1946,12 +1980,12 @@ mod tests {
             "{err}"
         );
         assert!(
-            second.ends_with("macos-aarch64/test/goldens/a/candidate.png"),
+            second.ends_with("macos-27-aarch64/test/goldens/a/candidate.png"),
             "{err}"
         );
         assert!(
             err.to_string().contains(&format!(
-                "approve one platform (`linux-x86_64/{name}` or `macos-aarch64/{name}`)"
+                "approve one platform (`linux-x86_64/{name}` or `macos-27-aarch64/{name}`)"
             )),
             "{err}"
         );
@@ -1980,7 +2014,7 @@ mod tests {
     #[test]
     fn test_approve_prunes_every_platform_against_the_new_fallback() {
         let (_temp, mut ctx) = workspace();
-        ctx.fallback_platform_key = Some(PlatformKey::parse("macos-aarch64").unwrap());
+        ctx.fallback_platform_key = Some(PlatformKey::parse("macos-27-aarch64").unwrap());
         let latest = runs_latest(&ctx);
         let windows = PlatformConfig::Opaque("windows-x86_64".to_owned());
         failed_case(&latest, "a", CLI_TOOL, CaseOutcome::Mismatch, &png(5));
@@ -2024,15 +2058,21 @@ mod tests {
             [
                 "linux-x86_64/a",
                 "linux-x86_64/b",
-                "macos-aarch64/a",
-                "macos-aarch64/b",
+                "macos-27-aarch64/a",
+                "macos-27-aarch64/b",
                 "windows-x86_64/a",
                 "windows-x86_64/b"
             ]
         );
         let sha = |shade| hex::encode(Sha256::digest(png(shade)));
-        assert_eq!(manifest_of(&ctx, "macos-aarch64", "a").hash.value(), sha(5));
-        assert_eq!(manifest_of(&ctx, "macos-aarch64", "b").hash.value(), sha(7));
+        assert_eq!(
+            manifest_of(&ctx, "macos-27-aarch64", "a").hash.value(),
+            sha(5)
+        );
+        assert_eq!(
+            manifest_of(&ctx, "macos-27-aarch64", "b").hash.value(),
+            sha(7)
+        );
         for (key, name) in [
             ("linux-x86_64", "a"),
             ("linux-x86_64", "b"),
@@ -2051,7 +2091,7 @@ mod tests {
     #[test]
     fn test_approve_prunes_against_the_fallback_on_disk() {
         let (_temp, mut ctx) = workspace();
-        ctx.fallback_platform_key = Some(PlatformKey::parse("macos-aarch64").unwrap());
+        ctx.fallback_platform_key = Some(PlatformKey::parse("macos-27-aarch64").unwrap());
         let latest = runs_latest(&ctx);
         let sha = |shade| hex::encode(Sha256::digest(png(shade)));
         SingleTestManifest::new(
@@ -2061,7 +2101,7 @@ mod tests {
             10,
         )
         .unwrap()
-        .save(manifest_file(&ctx, "macos-aarch64", "a"))
+        .save(manifest_file(&ctx, "macos-27-aarch64", "a"))
         .unwrap();
         failed_case(&latest, "a", CLI_TOOL, CaseOutcome::Mismatch, &png(5));
         let windows = PlatformConfig::Opaque("windows-x86_64".to_owned());
@@ -2081,7 +2121,10 @@ mod tests {
             manifest_of(&ctx, "windows-x86_64", "a").hash.value(),
             sha(6)
         );
-        assert_eq!(manifest_of(&ctx, "macos-aarch64", "a").hash.value(), sha(5));
+        assert_eq!(
+            manifest_of(&ctx, "macos-27-aarch64", "a").hash.value(),
+            sha(5)
+        );
     }
 
     /// A filter is a test name, a golden path or `<platform>/<test name>` prefix: a bare platform
@@ -2122,23 +2165,29 @@ mod tests {
                 "linux-x86_64/a/one",
                 "linux-x86_64/b/two",
                 "linux-x86_64/foo",
-                "macos-aarch64/linux-x86_64/foo"
+                "macos-27-aarch64/linux-x86_64/foo"
             ],
             "a bare key, and the test named after it"
         );
         assert_eq!(
-            filter(&["macos-aarch64"]),
-            ["macos-aarch64/a/one", "macos-aarch64/linux-x86_64/foo"]
+            filter(&["macos-27-aarch64"]),
+            [
+                "macos-27-aarch64/a/one",
+                "macos-27-aarch64/linux-x86_64/foo"
+            ]
         );
         assert_eq!(filter(&["linux-x86_64/a"]), ["linux-x86_64/a/one"]);
-        assert_eq!(filter(&["macos-aarch64/a/one"]), ["macos-aarch64/a/one"]);
+        assert_eq!(
+            filter(&["macos-27-aarch64/a/one"]),
+            ["macos-27-aarch64/a/one"]
+        );
         assert_eq!(
             filter(&["linux-x86_64/foo"]),
-            ["linux-x86_64/foo", "macos-aarch64/linux-x86_64/foo"]
+            ["linux-x86_64/foo", "macos-27-aarch64/linux-x86_64/foo"]
         );
         assert_eq!(
             filter(&["a"]),
-            ["linux-x86_64/a/one", "macos-aarch64/a/one"]
+            ["linux-x86_64/a/one", "macos-27-aarch64/a/one"]
         );
         // Whole names: no case of the platform `linux`.
         let err = approve_workspace(&ctx, &[PathBuf::from("linux")], &[], None).unwrap_err();
@@ -2153,7 +2202,7 @@ mod tests {
     #[test]
     fn test_approve_writes_the_fallback_platform_first() {
         let (temp, mut ctx) = workspace();
-        ctx.fallback_platform_key = Some(PlatformKey::parse("macos-aarch64").unwrap());
+        ctx.fallback_platform_key = Some(PlatformKey::parse("macos-27-aarch64").unwrap());
         let latest = runs_latest(&ctx);
         // Sorted by platform, Linux comes first.
         failed_case(&latest, "a", CLI_TOOL, CaseOutcome::Mismatch, &png(5));
@@ -2169,12 +2218,12 @@ mod tests {
         let res = approve_workspace(&ctx, &[], &[], None).unwrap();
         assert_eq!(
             approved(&res),
-            ["linux-x86_64/a", "macos-aarch64/a"],
+            ["linux-x86_64/a", "macos-27-aarch64/a"],
             "sorted, whatever the order of writing"
         );
         let manifests = temp.path().join(".gleon/manifests");
         assert_eq!(
-            manifest_of(&ctx, "macos-aarch64", "a").hash.value(),
+            manifest_of(&ctx, "macos-27-aarch64", "a").hash.value(),
             hex::encode(Sha256::digest(png(5)))
         );
         assert!(

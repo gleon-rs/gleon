@@ -237,19 +237,21 @@ pub struct GleonConfig {
     /// (`gleon approve`). Integrations read the rules either way.
     #[serde(default, skip_serializing_if = "Baselines::is_manifests")]
     pub baselines: Baselines,
-    /// The platform the CLI runs as (e.g. `macos-aarch64`, or `{renderer: impeller}` over the
-    /// detected OS and architecture); its flags and `GLEON_PLATFORM` override it.
+    /// The platform the CLI runs as (e.g. `macos-27-aarch64`, or `{renderer: impeller}` over the
+    /// detected OS, OS version and architecture); its flags and `GLEON_PLATFORM` override it.
     ///
-    /// Read by the CLI only: an integration (the Flutter package) runs as its process's OS and
-    /// architecture.
+    /// Read by the CLI only: an integration (the Flutter package) runs as its process's OS, OS
+    /// version and architecture.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub platform: Option<PlatformConfig>,
     /// The canonical platform: the CLI falls back to its baselines when the current platform has
     /// none.
     ///
-    /// For integrations that commit goldens as image files (the Flutter package), only its OS and
-    /// architecture count, under the names a process reports (`macos-aarch64`, `linux-x86_64`;
-    /// `arm64`, `x64`, `amd64` and `darwin` are read as them; other names are an error). A
+    /// For integrations that commit goldens as image files (the Flutter package), only its OS,
+    /// OS version and architecture count, under the names a process reports
+    /// (`macos-27-aarch64`, `linux-ubuntu26.04-x86_64`, `windows-11-x86_64`; `arm64`, `x64`,
+    /// `amd64` and `darwin` are read as them; other names are an error). The OS version is
+    /// required: each version of an OS draws text its own way. A
     /// golden of the workspace without a platform stamp counts as recorded there (unless the
     /// workspace excludes it). Update mode on it records again what other platforms recorded;
     /// on another platform it keeps a golden recorded elsewhere while only its text differs
@@ -1475,12 +1477,16 @@ screenshots:
     /// workspace too), text on the canonical platform, the images of failures left out.
     #[test]
     fn test_flutter_template() {
-        let config = GleonConfig::for_flutter(PlatformConfig::Opaque("macos-aarch64".to_owned()));
+        let config =
+            GleonConfig::for_flutter(PlatformConfig::Opaque("macos-27-aarch64".to_owned()));
         assert!(config.validate().is_ok());
         assert_eq!(config.baselines, Baselines::Goldens);
         let yaml = serde_yaml::to_string(&config).unwrap();
         assert!(yaml.contains("baselines: goldens"), "{yaml}");
-        assert!(yaml.contains("fallback_platform: macos-aarch64"), "{yaml}");
+        assert!(
+            yaml.contains("fallback_platform: macos-27-aarch64"),
+            "{yaml}"
+        );
         assert!(yaml.contains("include: '**/test/**/*.png'"), "{yaml}");
         assert!(yaml.contains("mode: exact"), "{yaml}");
         assert!(yaml.contains("exclude: '**/failures/**'"), "{yaml}");
