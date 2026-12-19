@@ -16,6 +16,7 @@
   },
   "platform": {
     "os": "linux",
+    "os_version": "ubuntu26.04",
     "arch": "x86_64"
   },
   "test": {
@@ -40,7 +41,7 @@
   "outcome": "missing",
   "regions": [],
   "artifacts": {
-    "candidate": ".gleon/runs/latest/artifacts/linux-x86_64/test/goldens/counter_three_taps/candidate.png"
+    "candidate": ".gleon/runs/latest/artifacts/linux-ubuntu26.04-x86_64/test/goldens/counter_three_taps/candidate.png"
   },
   "timings_ms": {
     "total": 0.3

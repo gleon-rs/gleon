@@ -104,7 +104,7 @@ async fn run_report_inner(
         // GitHub Actions test-reporters), omitting non-standard visual image links.
         ReportFormat::Junit => ReportGenerator::generate_junit_xml(&cases)
             .with_context(|| "Failed to generate JUnit XML report")?,
-        // The case reports of the run (`case.v5.json` each), for scripts and CI tooling.
+        // The case reports of the run (`case.v6.json` each), for scripts and CI tooling.
         ReportFormat::Json => serde_json::to_string_pretty(cases.reports())
             .with_context(|| "Failed to serialize report to JSON")?,
     };

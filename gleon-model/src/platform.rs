@@ -649,8 +649,9 @@ fn known_name<'a>(
 
 /// Checks that a process on `os` could report `version` as its OS version
 /// ([`crate::os_version`]): the major version on macOS (`27`), `10` or `11` on Windows, the
-/// distribution and its release on Linux (`ubuntu26.04`), never with `-`; or the version this
-/// host reports. Another version, like `27.3` or `ubuntu-26.04`, would silently never match.
+/// distribution and its release on Linux (`ubuntu26.04`; two components of the release at most,
+/// as detection cuts them), never with `-`; or the version this host reports. Another version,
+/// like `27.3`, `ubuntu26.04.1` or `ubuntu-26.04`, would silently never match.
 fn reportable_version(os: &str, version: &str) -> Result<(), PlatformError> {
     if os == HOST_OS && host_os_version() == Some(version) {
         return Ok(());
@@ -665,10 +666,20 @@ fn reportable_version(os: &str, version: &str) -> Result<(), PlatformError> {
             matches!(version, "10" | "11"),
             "Windows names its release family (`10`, `11`)",
         ),
-        "linux" => (
-            version.starts_with(|c: char| c.is_ascii_lowercase()),
-            "Linux names its distribution and its release (`ubuntu26.04`)",
-        ),
+        "linux" => {
+            // The release ends the version: `26.04` of `ubuntu26.04`, never `26.04.1`.
+            let release_dots = version
+                .bytes()
+                .rev()
+                .take_while(|b| b.is_ascii_digit() || *b == b'.')
+                .filter(|b| *b == b'.')
+                .count();
+            (
+                version.starts_with(|c: char| c.is_ascii_lowercase()) && release_dots <= 1,
+                "Linux names its distribution and its release, two components at most \
+                 (`ubuntu26.04`)",
+            )
+        }
         _ => (true, "an OS version is one segment"),
     };
     if reportable && !version.contains('-') && !version.ends_with('.') {
@@ -956,6 +967,7 @@ mod tests {
             "macos-27.3-aarch64",
             "windows-2025-x86_64",
             "linux-26.04-x86_64",
+            "linux-ubuntu26.04.1-x86_64",
         ] {
             assert!(opaque(invalid).validate_host_names().is_err(), "{invalid}");
         }
@@ -1416,6 +1428,10 @@ labels:
             (
                 opaque("linux-26.04-x86_64"),
                 "its distribution and its release",
+            ),
+            (
+                opaque("linux-alpine3.21.2-x86_64"),
+                "two components at most",
             ),
             (
                 structured(Some("linux"), Some("ubuntu-26.04"), Some("x86_64")),

@@ -379,7 +379,8 @@ alone; it is `os=<os>+os_version=<os_version>+arch=<arch>` (the parts it has) wh
 contains `-` (`os=ios-sim+arch=arm`) or when it names a version but no architecture
 (`os=macos+os_version=27`); then `+<renderer>`, then `+<key>=<value>` per label, sorted by key;
 all lowercase. A `fallback_platform` of an integration names the version as the table does: an
-OS version its OS never reports (`macos-27.3-aarch64`, `linux-26.04-x86_64`) is an error, like
+OS version its OS never reports (`macos-27.3-aarch64`, `linux-26.04-x86_64`,
+`linux-ubuntu26.04.1-x86_64`) is an error, like
 one without a version, whose message names the platform of the host. The CLI checks it as well
 in a workspace of golden files (`baselines: goldens`), and `gleon approve` before it picks the
 candidates of the fallback platform.

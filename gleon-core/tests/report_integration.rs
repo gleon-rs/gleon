@@ -100,7 +100,7 @@ fn test_reports_of_a_real_flutter_run() {
         "main",
         None,
         &cases,
-        &PlatformKey::parse("linux-x86_64").unwrap(),
+        &PlatformKey::parse("linux-ubuntu26.04-x86_64").unwrap(),
     );
     assert_eq!((entry.summary.total, entry.summary.failed), (2, 0));
     assert!(entry.failures.is_empty(), "passing tests are only counted");
@@ -175,7 +175,7 @@ fn copy_run(from: &Path, to: &Path) {
 }
 
 /// A run of the Flutter example on macOS whose workspace names another `fallback_platform`
-/// (`linux-x86_64`): the golden compared with text ignored passed, and kept nothing. The reports
+/// (`linux-ubuntu26.04-x86_64`): the golden compared with text ignored passed, and kept nothing. The reports
 /// name the golden, and a pass has nothing to approve.
 #[test]
 fn test_a_run_on_another_platform_than_the_fallback() {
@@ -303,7 +303,7 @@ fn test_reports_of_two_platforms_in_one_run() {
     let run = temp.path().join("latest");
     fs::create_dir_all(&run).unwrap();
     copy_tree(&fixtures().join("cases/flutter-linux-x64"), &run);
-    let linux = run.join("cases/linux-x86_64/test/goldens");
+    let linux = run.join("cases/linux-ubuntu26.04-x86_64/test/goldens");
     let macos = run.join("cases/macos-27-aarch64/test/goldens");
     fs::create_dir_all(&macos).unwrap();
     for entry in fs::read_dir(&linux).unwrap() {
@@ -326,9 +326,9 @@ fn test_reports_of_two_platforms_in_one_run() {
     assert_eq!(
         keys,
         [
-            "linux-x86_64/test/goldens/counter_initial",
+            "linux-ubuntu26.04-x86_64/test/goldens/counter_initial",
             "macos-27-aarch64/test/goldens/counter_initial",
-            "linux-x86_64/test/goldens/counter_three_taps",
+            "linux-ubuntu26.04-x86_64/test/goldens/counter_three_taps",
             "macos-27-aarch64/test/goldens/counter_three_taps",
         ]
     );
@@ -336,7 +336,7 @@ fn test_reports_of_two_platforms_in_one_run() {
     ReportGenerator::generate_all(&run, &cases).unwrap();
     let xml = fs::read_to_string(run.join("junit.xml")).unwrap();
     assert!(xml.contains(r#"tests="4" failures="0""#), "{xml}");
-    for platform in ["linux-x86_64", "macos-27-aarch64"] {
+    for platform in ["linux-ubuntu26.04-x86_64", "macos-27-aarch64"] {
         assert!(
             xml.contains(&format!(
                 r#"<testcase name="test&#x2f;goldens&#x2f;counter_initial" classname="{platform}""#
@@ -346,7 +346,7 @@ fn test_reports_of_two_platforms_in_one_run() {
     }
     let md = fs::read_to_string(run.join("report.md")).unwrap();
     assert!(md.contains("**Total Tests:** 4\n**Failed:** 0"), "{md}");
-    for platform in ["linux-x86_64", "macos-27-aarch64"] {
+    for platform in ["linux-ubuntu26.04-x86_64", "macos-27-aarch64"] {
         assert!(
             md.contains(&format!(
                 "| test/goldens/counter_three_taps ({platform}) | test/goldens/counter_three_taps.png | ✅ Pass |"
@@ -375,13 +375,13 @@ fn test_two_platforms_of_different_runs_in_one_latest() {
     assert_eq!(
         keyed,
         [
-            "linux-x86_64/test/goldens/counter_initial",
+            "linux-ubuntu26.04-x86_64/test/goldens/counter_initial",
             "macos-27-aarch64/test/goldens/counter_initial",
-            "linux-x86_64/test/goldens/counter_three_taps",
+            "linux-ubuntu26.04-x86_64/test/goldens/counter_three_taps",
         ]
     );
     assert_eq!(cases.run_id(), None, "two runs");
-    let warning = "platforms come from different runs (linux-x86_64: 36918116203-1, \
+    let warning = "platforms come from different runs (linux-ubuntu26.04-x86_64: 36918116203-1, \
                    macos-27-aarch64: fallback-fixture-1): set one GLEON_RUN_ID for every platform \
                    to read them as one run";
     assert_eq!(cases.warnings(), [warning]);
@@ -435,7 +435,8 @@ fn test_approve_writes_the_goldens_of_the_fallback_platform_only() {
         approved
             .warnings
             .last()
-            .is_some_and(|skipped| skipped.contains("linux-x86_64/test/goldens/counter_three_taps")),
+            .is_some_and(|skipped| skipped
+                .contains("linux-ubuntu26.04-x86_64/test/goldens/counter_three_taps")),
         "{:?}",
         approved.warnings
     );
@@ -447,7 +448,7 @@ fn test_approve_writes_the_goldens_of_the_fallback_platform_only() {
             "macos-27-aarch64"
         )
     );
-    assert!(!root.join("test/goldens/linux-x86_64").exists());
+    assert!(!root.join("test/goldens/linux-ubuntu26.04-x86_64").exists());
 }
 
 /// Every committed case report fixture is a valid report of this schema version.

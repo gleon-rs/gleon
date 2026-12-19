@@ -19,6 +19,7 @@
   },
   "platform": {
     "os": "linux",
+    "os_version": "ubuntu26.04",
     "arch": "x86_64"
   },
   "test": {

@@ -52,8 +52,9 @@ pub struct Cli {
     pub labels: Vec<(String, String)>,
 
     /// Override the active platform with one opaque name (`[a-z0-9_.-]`, e.g. `my-custom-env`;
-    /// `macos-arm64` as `macos-aarch64`); `lint`, `resolve`, `pull` and `push` then read only its
-    /// manifests. Keys with a renderer or labels come from `--os`, `--arch`, `--renderer`, `--label`
+    /// `macos-27-arm64` as `macos-27-aarch64`); `lint`, `resolve`, `pull` and `push` then read
+    /// only its manifests. Keys with a renderer or labels come from `--os`, `--os-version`,
+    /// `--arch`, `--renderer`, `--label`
     #[arg(short = 'p', long = "platform", global = true)]
     pub platform: Option<String>,
 
