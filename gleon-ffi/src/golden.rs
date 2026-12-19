@@ -1581,11 +1581,10 @@ screenshots:
 
     /// A platform other than this one, of another OS.
     fn foreign_platform() -> &'static str {
-        if gleon_model::platform::HOST_OS == "linux" {
-            "windows-11-x86_64"
-        } else {
-            "linux-ubuntu26.04-x86_64"
-        }
+        ["linux-ubuntu26.04-x86_64", "windows-11-x86_64"]
+            .into_iter()
+            .find(|key| !key.starts_with(gleon_model::platform::HOST_OS))
+            .unwrap()
     }
 
     /// Text on white with one line of text in its first tile: the golden, one pixel of noise in
@@ -2710,9 +2709,8 @@ screenshots:
     /// recorded there (`<dir>/<foreign>/test/goldens/a/`).
     fn write_foreign_case(fixture: &Fixture, dir: &str) -> (PathBuf, PathBuf) {
         let foreign = foreign_platform();
-        let [os, os_version, arch] = foreign.split('-').collect::<Vec<_>>()[..] else {
-            panic!("{foreign}");
-        };
+        let fields = foreign.split('-').collect::<Vec<_>>();
+        let (os, os_version, arch) = (fields[0], fields[1], fields[2]);
         let mut report = fixture.case_json();
         report["platform"] = serde_json::json!({"os": os, "os_version": os_version, "arch": arch});
         let images = format!("{dir}/{foreign}/test/goldens/a");

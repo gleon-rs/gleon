@@ -265,6 +265,8 @@ mod tests {
             ),
             ("# a comment\nID=arch\nBUILD_ID=rolling\n", "arch"),
             ("ID=Ubuntu\nVERSION_ID=\"26.\"\n", "ubuntu26"),
+            // Characters a key cannot hold are left out.
+            ("ID=\"red!hat\"\nVERSION_ID=9/x\n", "redhat9x"),
             ("ID=\"\"\nVERSION_ID=1\n", UNKNOWN),
             ("ID=..\n", UNKNOWN),
             ("", UNKNOWN),
@@ -310,12 +312,10 @@ mod tests {
 
     /// Every OS that integrations run on names a version.
     #[test]
+    #[cfg(any(target_os = "macos", target_os = "linux", windows))]
     fn test_the_host_names_a_version() {
-        let host = host();
-        if cfg!(any(target_os = "macos", target_os = "linux", windows)) {
-            let version = host.version.as_deref().expect("a version");
-            assert_eq!(validate_segment(version).unwrap(), version);
-            assert!(!version.contains('-'), "{version}");
-        }
+        let version = host().version.as_deref().expect("a version");
+        assert_eq!(validate_segment(version).unwrap(), version);
+        assert!(!version.contains('-'), "{version}");
     }
 }

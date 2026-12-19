@@ -737,11 +737,13 @@ const _: unsafe extern "C" fn(Option<Box<GleonTexts>>) = gleon_texts_free;
 fn other_os_version() -> String {
     use gleon_model::platform::{HOST_ARCH, HOST_OS, PlatformKey, host_os_version};
 
-    let candidates = match HOST_OS {
-        "windows" => ["11", "10"],
-        "linux" => ["debian12", "debian13"],
-        _ => ["1", "2"],
-    };
+    let candidates = [
+        ("windows", ["11", "10"]),
+        ("linux", ["debian12", "debian13"]),
+    ]
+    .into_iter()
+    .find(|(os, _)| *os == HOST_OS)
+    .map_or(["1", "2"], |(_, candidates)| candidates);
     let host = host_os_version();
     let version = candidates
         .into_iter()

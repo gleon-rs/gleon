@@ -416,5 +416,12 @@ mod tests {
             ..info(None, None)
         };
         assert!(flutter_platform(&opaque).is_err());
+        // No key: a name no segment can hold.
+        let invalid = PlatformInfo {
+            os: "mac/os".to_owned(),
+            ..info(Some("27"), Some("aarch64"))
+        };
+        let err = flutter_platform(&invalid).unwrap_err().to_string();
+        assert!(err.contains("mac/os"), "{err}");
     }
 }

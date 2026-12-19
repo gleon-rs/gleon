@@ -812,13 +812,9 @@ mod tests {
         assert_eq!(&detected.key().unwrap(), PlatformKey::host());
 
         // An alias of this host's OS keeps the detected version; another OS has none.
-        let alias = if HOST_OS == "macos" {
-            "Darwin"
-        } else {
-            HOST_OS
-        };
+        let alias = HOST_OS.replace("macos", "Darwin");
         let aliased = PlatformOverrides {
-            os: Some(alias),
+            os: Some(&alias),
             ..PlatformOverrides::default()
         };
         assert_eq!(version(aliased, &none, None).as_deref(), host_os_version());
