@@ -127,7 +127,7 @@ impl ResolvedContext {
     /// # Errors
     /// Returns `ContextError::Config` if the `gleon.yaml` configuration fails to load
     /// or parse, or `ContextError::Platform` if the platform identity or fallback platform
-    /// cannot be resolved, or if the workspace's baselines are golden files and its fallback
+    /// cannot be resolved, or if the baselines of the workspace are golden files and its fallback
     /// platform is no OS, OS version and architecture a process reports
     /// ([`crate::platform::PlatformConfig::validate_host_names`]).
     pub fn resolve(

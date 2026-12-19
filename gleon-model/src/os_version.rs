@@ -308,7 +308,7 @@ mod tests {
         }
     }
 
-    /// The OSes integrations run on name a version.
+    /// Every OS that integrations run on names a version.
     #[test]
     fn test_the_host_names_a_version() {
         let host = host();
