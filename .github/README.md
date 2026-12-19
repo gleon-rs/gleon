@@ -336,7 +336,7 @@ exclude:
 # For integrations with golden files (Flutter) it is the canonical platform (OS, OS version and
 # architecture, with the names a process reports: `macos-27-aarch64`, `linux-ubuntu26.04-x86_64`,
 # `windows-11-x86_64`; `arm64`, `x64`, `amd64` and `darwin` are read as them; the OS version is
-# required): goldens without a gleon stamp count as recorded there, it records again what other
+# required, as its OS reports it, see Platforms): goldens without a gleon stamp count as recorded there, it records again what other
 # platforms recorded, and only with it a golden recorded elsewhere is kept by update mode while
 # only its text differs.
 fallback_platform:
@@ -378,7 +378,11 @@ case report names the OS in full (`source.host_os`, e.g. `macOS 27.3 (26C62)`). 
 alone; it is `os=<os>+os_version=<os_version>+arch=<arch>` (the parts it has) when one of them
 contains `-` (`os=ios-sim+arch=arm`) or when it names a version but no architecture
 (`os=macos+os_version=27`); then `+<renderer>`, then `+<key>=<value>` per label, sorted by key;
-all lowercase.
+all lowercase. A `fallback_platform` of an integration names the version as the table does: an
+OS version its OS never reports (`macos-27.3-aarch64`, `linux-26.04-x86_64`) is an error, like
+one without a version, whose message names the platform of the host. The CLI checks it as well
+in a workspace of golden files (`baselines: goldens`), and `gleon approve` before it picks the
+candidates of the fallback platform.
 
 ### Case reports (`metrics`)
 

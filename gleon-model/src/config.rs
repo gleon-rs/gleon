@@ -251,8 +251,9 @@ pub struct GleonConfig {
     /// OS version and architecture count, under the names a process reports
     /// (`macos-27-aarch64`, `linux-ubuntu26.04-x86_64`, `windows-11-x86_64`; `arm64`, `x64`,
     /// `amd64` and `darwin` are read as them; other names are an error). The OS version is
-    /// required: each version of an OS draws text its own way. A
-    /// golden of the workspace without a platform stamp counts as recorded there (unless the
+    /// required, as its OS reports it (the major version on macOS, the distribution and its
+    /// release on Linux, `10` or `11` on Windows; `27.3` is an error): each version of an OS
+    /// draws text its own way. A golden of the workspace without a platform stamp counts as recorded there (unless the
     /// workspace excludes it). Update mode on it records again what other platforms recorded;
     /// on another platform it keeps a golden recorded elsewhere while only its text differs
     /// (without a `fallback_platform` it writes such a golden over). On it a golden recorded

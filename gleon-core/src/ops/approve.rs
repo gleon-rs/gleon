@@ -18,7 +18,7 @@ use gleon_model::{
     case::{CaseOutcome, CaseReport, RunId, Sha256Hex},
     compare::{self, CompareError},
     fs::Durability,
-    platform::{PlatformConfig, PlatformKey},
+    platform::{PlatformConfig, PlatformError, PlatformKey},
     rules::{RuleSet, Selection},
     tolerance::Tolerance,
 };
@@ -336,6 +336,11 @@ pub enum ApproveError {
         source: io::Error,
     },
 
+    /// The `fallback_platform` names no OS, OS version and architecture an integration's process
+    /// could run on, so none of its case reports would be the canonical one.
+    #[error("the `fallback_platform` of the workspace: {0}")]
+    FallbackPlatform(#[source] PlatformError),
+
     /// The case reports cannot be read.
     #[error(transparent)]
     Cases(#[from] CasesError),
@@ -497,7 +502,9 @@ fn target(
 
 /// Whether an integration's `report` ran on `tracking` (the `fallback_platform` of
 /// `.gleon/gleon.yaml`), matched the way integrations match it
-/// ([`PlatformConfig::matches_platform`]): its candidate wins over other platforms'.
+/// ([`PlatformConfig::matches_platform`]): its candidate wins over other platforms'. `tracking`
+/// is checked first ([`check_tracking`]); a report whose platform cannot be read is not
+/// canonical.
 fn is_canonical(report: &CaseReport, tracking: Option<&PlatformConfig>) -> bool {
     report.source.tool != CLI_TOOL
         && tracking.is_some_and(|tracking| {
@@ -505,6 +512,29 @@ fn is_canonical(report: &CaseReport, tracking: Option<&PlatformConfig>) -> bool 
                 .matches_platform(&report.platform)
                 .unwrap_or_default()
         })
+}
+
+/// Checks `tracking` when a case report of the `loaded` runs comes from an integration: it is
+/// matched with their platforms, so one no process runs on (no OS version, another form of it)
+/// is an error instead of a fallback platform that is never the canonical one. Without such a
+/// report it names a directory of manifests, whatever its key.
+fn check_tracking(
+    loaded: &[(&Path, Cases)],
+    tracking: Option<&PlatformConfig>,
+) -> Result<(), ApproveError> {
+    let Some(tracking) = tracking else {
+        return Ok(());
+    };
+    let integration = loaded
+        .iter()
+        .flat_map(|(_, cases)| cases.reports())
+        .any(|report| report.source.tool != CLI_TOOL);
+    if integration {
+        tracking
+            .validate_host_names()
+            .map_err(ApproveError::FallbackPlatform)?;
+    }
+    Ok(())
 }
 
 /// The candidates of the failed cases of the `loaded` runs that match `filters`, one per
@@ -740,6 +770,7 @@ pub fn approve_workspace(
         .config
         .as_ref()
         .and_then(|config| config.fallback_platform.as_ref());
+    check_tracking(&loaded, tracking)?;
     let (candidates, skipped) =
         candidates_of(base_dir, context.baselines(), &filters, &loaded, tracking)?;
     let skipped = skipped_cases(&skipped);
@@ -1712,7 +1743,10 @@ mod tests {
         }
 
         // Another version of macOS is another platform: neither candidate is the canonical one.
-        for fallback in ["macos-26-aarch64", "{os: macos, arch: aarch64}"] {
+        for fallback in [
+            "macos-26-aarch64",
+            "{os: macos, os_version: \"26\", arch: aarch64}",
+        ] {
             let (temp, mut ctx) = workspace();
             ctx.config = tracked_on(fallback);
             let run = temp.path().join("download/metrics");
@@ -1735,6 +1769,40 @@ mod tests {
             assert!(
                 matches!(err, ApproveError::ConflictingCandidates { .. }),
                 "{fallback}: {err}"
+            );
+        }
+
+        // A fallback platform no process runs on would never be the canonical one: an error,
+        // before anything is written.
+        for (fallback, needle) in [
+            ("{os: macos, arch: aarch64}", "an OS version is required"),
+            ("macos-aarch64", "an OS version is required"),
+            ("macos-27.3-aarch64", "macOS names its major version"),
+        ] {
+            let (temp, mut ctx) = workspace();
+            ctx.config = tracked_on(fallback);
+            let run = temp.path().join("download/metrics");
+            failed_case_on(
+                &run,
+                "test/goldens/a",
+                "gleon_flutter",
+                CaseOutcome::Mismatch,
+                &png(1),
+                macos(),
+            );
+            let err = approve_workspace(&ctx, &[], &[run], None).unwrap_err();
+            assert!(
+                matches!(err, ApproveError::FallbackPlatform(_)),
+                "{fallback}: {err}"
+            );
+            let message = err.to_string();
+            assert!(
+                message.contains("`fallback_platform`") && message.contains(needle),
+                "{fallback}: {message}"
+            );
+            assert!(
+                !temp.path().join("goldens/test/goldens/a.png").exists(),
+                "{fallback}: nothing written"
             );
         }
     }

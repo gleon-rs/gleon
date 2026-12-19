@@ -237,10 +237,11 @@ impl PlatformConfig {
     /// Renderer and labels are not compared; an opaque value is read like `os-version-arch`.
     ///
     /// # Errors
-    /// Returns [`PlatformError`] if the value names no OS or no OS version, or an OS or
+    /// Returns [`PlatformError`] if the value names no OS or no OS version, an OS or
     /// architecture under a name no process reports ([`KNOWN_OS`], [`KNOWN_ARCH`], or an alias of
-    /// them, [`OS_ALIASES`], [`ARCH_ALIASES`]; e.g. `macos-27-armv9` for `macos-27-aarch64`):
-    /// such a value would silently never match, or match every version of its OS.
+    /// them, [`OS_ALIASES`], [`ARCH_ALIASES`]; e.g. `macos-27-armv9` for `macos-27-aarch64`), or
+    /// an OS version no process on its OS reports (`macos-27.3-aarch64`): such a value would
+    /// silently never match, or match every version of its OS.
     pub fn matches_host(&self) -> Result<bool, PlatformError> {
         self.matches(HOST_OS, host_os_version(), HOST_ARCH)
     }
@@ -294,6 +295,7 @@ impl PlatformConfig {
             .as_deref()
             .ok_or_else(|| PlatformError::MissingOsVersion(PlatformKey::host().to_string()))
             .and_then(validate_segment)?;
+        reportable_version(&os, &version)?;
         let arch = known_name(fields.arch.as_deref(), &ARCH_NAMES)?;
         Ok((
             os.into_owned(),
@@ -645,6 +647,44 @@ fn known_name<'a>(
     }
 }
 
+/// Checks that a process on `os` could report `version` as its OS version
+/// ([`crate::os_version`]): the major version on macOS (`27`), `10` or `11` on Windows, the
+/// distribution and its release on Linux (`ubuntu26.04`), never with `-`; or the version this
+/// host reports. Another version, like `27.3` or `ubuntu-26.04`, would silently never match.
+fn reportable_version(os: &str, version: &str) -> Result<(), PlatformError> {
+    if os == HOST_OS && host_os_version() == Some(version) {
+        return Ok(());
+    }
+    let unknown = version == crate::os_version::UNKNOWN;
+    let (reportable, form) = match os {
+        "macos" => (
+            unknown || version.bytes().all(|b| b.is_ascii_digit()),
+            "macOS names its major version (`27`)",
+        ),
+        "windows" => (
+            matches!(version, "10" | "11"),
+            "Windows names its release family (`10`, `11`)",
+        ),
+        "linux" => (
+            version.starts_with(|c: char| c.is_ascii_lowercase()),
+            "Linux names its distribution and its release (`ubuntu26.04`)",
+        ),
+        _ => (true, "an OS version is one segment"),
+    };
+    if reportable && !version.contains('-') && !version.ends_with('.') {
+        return Ok(());
+    }
+    let like_host = if os == HOST_OS {
+        format!(", like this host: `{}`", PlatformKey::host())
+    } else {
+        String::new()
+    };
+    Err(PlatformError::UnknownHost(format!(
+        "OS version '{version}' of {os} is not one a process reports: {form}, without `-`\
+         {like_host}"
+    )))
+}
+
 /// Whether `c` may appear in a platform key ([`PlatformInfo::key`]): a segment character
 /// (`[a-z0-9_.-]`) or one of its separators `+` and `=`.
 #[must_use]
@@ -893,6 +933,18 @@ mod tests {
             ..PlatformFields::default()
         });
         assert_eq!(darwin.validate_host_names(), Ok(()));
+        // Versions a process on its OS could report, whatever this host is.
+        for valid in [
+            "macos-26-x86_64",
+            "macos-unknown-aarch64",
+            "windows-10-x86",
+            "linux-debian13-aarch64",
+            "linux-arch-x86_64",
+            "linux-opensuse_leap15.6-x86_64",
+            "fuchsia-1-x86_64",
+        ] {
+            assert_eq!(opaque(valid).validate_host_names(), Ok(()), "{valid}");
+        }
         for invalid in [
             "beos-1-aarch64",
             "my-custom-env",
@@ -900,6 +952,10 @@ mod tests {
             // Every version of an OS draws text its own way: a platform names its version.
             "macos-aarch64",
             "darwin",
+            // As its OS reports it.
+            "macos-27.3-aarch64",
+            "windows-2025-x86_64",
+            "linux-26.04-x86_64",
         ] {
             assert!(opaque(invalid).validate_host_names().is_err(), "{invalid}");
         }
@@ -1300,14 +1356,13 @@ labels:
             (opaque("MacOS-27-AArch64"), true),
             // Another version of the OS draws text its own way: another platform.
             (opaque("macos-26-aarch64"), false),
-            (opaque("macos-27.3-aarch64"), false),
             (opaque("macos-27-x86_64"), false),
-            (opaque("linux-27-aarch64"), false),
+            (opaque("linux-arch-aarch64"), false),
             // Aliases: the names of release assets and of Dart's `Abi`.
             (opaque("macos-27-arm64"), true),
             (opaque("darwin-27-aarch64"), true),
             (opaque("Darwin-27-ARM64"), true),
-            (opaque("linux-27-x64"), false),
+            (opaque("linux-arch-x64"), false),
             (structured(Some("darwin"), Some("27"), Some("arm64")), true),
             (structured(Some("macos"), Some("27"), Some("aarch64")), true),
             (
@@ -1345,10 +1400,45 @@ labels:
                 structured(Some("macos"), Some("2/7"), None),
                 "invalid characters",
             ),
+            // An OS version its OS never reports: the full version, a float, another form.
+            (
+                opaque("macos-27.3-aarch64"),
+                "macOS names its major version",
+            ),
+            (
+                structured(Some("darwin"), Some("27.0"), Some("arm64")),
+                "macOS names its major version",
+            ),
+            (
+                opaque("windows-10.0-x86_64"),
+                "Windows names its release family",
+            ),
+            (
+                opaque("linux-26.04-x86_64"),
+                "its distribution and its release",
+            ),
+            (
+                structured(Some("linux"), Some("ubuntu-26.04"), Some("x86_64")),
+                "without `-`",
+            ),
+            (
+                structured(Some("fuchsia"), Some("1-2"), None),
+                "without `-`",
+            ),
         ] {
             let err = host(&platform).unwrap_err();
             assert!(err.to_string().contains(needle), "{platform:?}: {err}");
         }
+        // A version of this host's OS it never reports names the version it does report.
+        let err = opaque(&format!("{HOST_OS}-1.5-{HOST_ARCH}"))
+            .matches_host()
+            .unwrap_err()
+            .to_string();
+        assert!(
+            err.contains("is not one a process reports")
+                && err.contains(PlatformKey::host().as_str()),
+            "{err}"
+        );
         let err = opaque("macos-aarch64")
             .matches_host()
             .unwrap_err()
