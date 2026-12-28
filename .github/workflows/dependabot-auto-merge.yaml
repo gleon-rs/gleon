@@ -4,6 +4,10 @@ name: Dependabot auto-merge
 # that the ruleset of `main` requires are green. Major updates, and those whose size Dependabot
 # does not state, wait for a manual review.
 #
+# The approval is the gate: the ruleset requires one and dismisses it when a push changes the PR,
+# and only this workflow approves Dependabot's PRs, after its checks. A push it skips or fails on
+# is not approved, so it does not merge even while auto-merge is still enabled.
+#
 # It needs "Allow auto-merge" in the repository settings, required status checks in the ruleset of
 # `main`, and the Dependabot secret `AUTO_MERGE_TOKEN`: a fine-grained token of the code owner for
 # this repository only, with write access to contents, pull requests and workflows. `GITHUB_TOKEN`
@@ -60,7 +64,7 @@ jobs:
 
           # Without required checks an approved PR would merge before the CI has finished.
           CHECKS=$(gh api "repos/$GITHUB_REPOSITORY/rules/branches/main" \
-            --jq 'any(.[]; .type == "required_status_checks")')
+            --jq 'any(.[]; .parameters.required_status_checks | length > 0)')
           if [ "$CHECKS" != "true" ]; then
             echo "::error::The ruleset of main requires no status checks: refusing to auto-merge."
             exit 1
