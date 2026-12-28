@@ -10,6 +10,9 @@ permissions:
 jobs:
   spellcheck:
     name: 📝 Codebook Spellcheck
+    # Dependabot changes only versions, and a failed dictionary download must not hold its PRs up:
+    # a skipped job satisfies a required check.
+    if: github.event.pull_request.user.login != 'dependabot[bot]'
     runs-on: ubuntu-slim
 
     steps:
