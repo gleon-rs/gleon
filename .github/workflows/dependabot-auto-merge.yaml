@@ -16,6 +16,10 @@ on:
 
 permissions: {}
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
 jobs:
   auto-merge:
     name: 🤖 Approve and auto-merge
@@ -31,6 +35,14 @@ jobs:
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
         run: |
+          # Every push starts over: Dependabot may turn a minor update into a major one in the same
+          # PR, which must not merge because an earlier commit was accepted.
+          ENABLED=$(gh pr view "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" --json autoMergeRequest \
+            --jq '.autoMergeRequest != null')
+          if [ "$ENABLED" = "true" ]; then
+            gh pr merge "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" --disable-auto
+          fi
+
           # Dependabot lists each dependency of a commit with its update type. Every one must be
           # minor or patch.
           SMALL=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER/commits?per_page=100" --jq '
