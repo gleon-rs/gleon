@@ -891,6 +891,7 @@ pub(crate) mod fixtures {
             message,
             metrics,
             regions: Vec::new(),
+            clusters: None,
             artifacts,
             timings_ms: CaseTimings::new(Duration::from_millis(1), None),
             run_id: None,

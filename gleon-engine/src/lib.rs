@@ -3,6 +3,7 @@
 //! Shared by the gleon CLI (`gleon-core`) and the gleon Flutter package (via `gleon-ffi`), so
 //! both entry points produce identical verdicts for the same inputs and configuration.
 
+pub mod clusters;
 pub mod config;
 pub mod decode;
 pub mod masking;
@@ -12,6 +13,7 @@ pub mod phash;
 pub mod pixel;
 pub mod ssim;
 
+pub use clusters::{Cluster, Clusters};
 use image::RgbaImage;
 #[cfg(feature = "phash")]
 pub use phash::compute_phash;
@@ -124,10 +126,10 @@ pub enum Measurement {
     },
 }
 
-/// What a comparison keeps of the diff visualization of a failure ([`compare_images_as`]):
-/// [`RgbaImage`] renders it, `()` renders none.
+/// What a comparison keeps to explain a failure ([`compare_images_as`]): [`RgbaImage`] renders
+/// the diff visualization and locates the failure ([`clusters`]), `()` does neither.
 pub trait DiffImage: Sized {
-    /// Whether a failure's diff is rendered at all.
+    /// Whether a failure is explained at all: its diff rendered, its clusters found.
     const RENDERED: bool;
 
     /// The diff of a failure, drawn by `draw` if this kind keeps one.
@@ -151,8 +153,8 @@ impl DiffImage for RgbaImage {
     }
 }
 
-/// No diff: for callers that only need the verdict and the measurement (`gleon status`), so a
-/// failure costs no image of its size.
+/// No diff and no clusters: for callers that only need the verdict and the measurement (`gleon
+/// status`), so a failure costs no image of its size and no further pass over the pixels.
 impl DiffImage for () {
     const RENDERED: bool = false;
 
@@ -176,6 +178,10 @@ pub enum ComparisonResult<D = RgbaImage> {
     Mismatch {
         /// What the comparison measured, including why it failed.
         measurement: Measurement,
+        /// Where it failed: the failing pixels outside text, grouped ([`clusters`]); none when
+        /// only text failed (also with strict differences within the share a pixel policy
+        /// allows), or when `D` explains no failure ([`DiffImage::RENDERED`]).
+        clusters: Clusters,
         /// The generated visualization diff image.
         diff_image: D,
     },
@@ -227,6 +233,12 @@ fn execute_pixel_comparison<D: DiffImage>(
     // Only generate the diff image once we know there's actually a mismatch to report.
     ComparisonResult::Mismatch {
         measurement,
+        // Strict differences within the allowed share are no reason of a failure of text alone.
+        clusters: if strict_passes || !D::RENDERED {
+            Clusters::default()
+        } else {
+            compared.clusters(baseline, actual)
+        },
         diff_image: D::of(|| compared.diff_image(baseline, actual)),
     }
 }
@@ -256,7 +268,8 @@ pub fn compare_images<'a>(
 }
 
 /// [`compare_images`], keeping the diff visualization of a failure as `D`: `()` decides and
-/// measures exactly the same but renders no diff, for callers that only need the verdict.
+/// measures exactly the same but renders no diff and finds no clusters, for callers that only
+/// need the verdict.
 ///
 /// # Panics
 /// Like [`compare_images`].
@@ -311,8 +324,11 @@ fn execute_ssim_comparison<D: DiffImage>(
         image
     });
     let analyzed_actual = patched.as_ref().map_or(actual, Pixels::from);
-    let (analysis, failing_diff) =
-        ssim::analyze_with(baseline, analyzed_actual, policy, D::RENDERED);
+    let ssim::Analyzed {
+        analysis,
+        clusters,
+        diff: failing_diff,
+    } = ssim::analyze_with(baseline, analyzed_actual, policy, D::RENDERED);
     let text_passes = text.as_ref().is_none_or(pixel::Compared::text_passes);
     let measurement = Measurement::Ssim {
         analysis,
@@ -331,6 +347,7 @@ fn execute_ssim_comparison<D: DiffImage>(
     });
     ComparisonResult::Mismatch {
         measurement,
+        clusters,
         diff_image,
     }
 }
@@ -368,14 +385,23 @@ mod tests {
         }
     }
 
-    /// `result` with its diff visualization dropped, as [`compare_images_as::<()>`] returns it.
+    /// `result` without what explains a failure (its diff and clusters), as
+    /// [`compare_images_as::<()>`] returns it.
     fn without_diff(result: ComparisonResult) -> ComparisonResult<()> {
         match result {
             ComparisonResult::Match { measurement } => ComparisonResult::Match { measurement },
-            ComparisonResult::Mismatch { measurement, .. } => ComparisonResult::Mismatch {
+            ComparisonResult::Mismatch {
                 measurement,
-                diff_image: (),
-            },
+                clusters,
+                ..
+            } => {
+                assert!(clusters.count > 0, "{clusters:?}");
+                ComparisonResult::Mismatch {
+                    measurement,
+                    clusters: Clusters::default(),
+                    diff_image: (),
+                }
+            }
             ComparisonResult::TooLarge { size } => ComparisonResult::TooLarge { size },
             ComparisonResult::DimensionMismatch {
                 baseline_size,
@@ -404,7 +430,7 @@ mod tests {
     }
 
     /// Keeping no diff, a comparison decides and measures exactly as with one, in both modes,
-    /// with text and masks, and for another size; failures render nothing.
+    /// with text and masks, and for another size; failures render nothing and are not located.
     #[test]
     fn test_compare_images_as_unit_decides_alike_and_renders_no_diff() {
         let (white, black) = (Rgba([255, 255, 255, 255]), Rgba([0, 0, 0, 255]));
@@ -636,6 +662,7 @@ mod tests {
                 &strict,
                 ComparisonResult::Mismatch {
                     measurement: Measurement::Ssim { analysis: SsimAnalysis { failing_pixels: 0, .. }, text: Some(_), .. },
+                    clusters: Clusters { count: 0, .. },
                     diff_image,
                 } if *diff_image.get_pixel(5, 5) == Rgba([255, 165, 0, 255])
                     && *diff_image.get_pixel(12, 12) == Rgba([255, 255, 255, 255])
@@ -800,6 +827,163 @@ mod tests {
         ));
     }
 
+    /// A mismatch says where it failed: the strict differences, grouped. Masked, tolerated and
+    /// text pixels are no part of a cluster, with or without the fast path of strict frames.
+    #[test]
+    fn test_pixel_mismatch_clusters_are_the_strict_differences() {
+        let (white, black) = (Rgba([255, 255, 255, 255]), Rgba([0, 0, 0, 255]));
+        let baseline = ImageBuffer::from_pixel(96, 64, white);
+        let mut changed = baseline.clone();
+        // A word of three "glyphs" a few pixels apart, and a dot far from it.
+        for glyph in 0..3 {
+            for (x, y) in (0..3).flat_map(|x| (0..5).map(move |y| (x, y))) {
+                changed.put_pixel(10 + glyph * 5 + x, 20 + y, black);
+            }
+        }
+        changed.put_pixel(80, 50, black);
+        let word = Cluster {
+            rect: Region {
+                x: 10,
+                y: 20,
+                width: 13,
+                height: 5,
+            },
+            pixels: 45,
+        };
+        let dot = Cluster {
+            rect: Region {
+                x: 80,
+                y: 50,
+                width: 1,
+                height: 1,
+            },
+            pixels: 1,
+        };
+        let clusters_of = |policy: &Policy, regions: &PixelRegions<'_>| match compare_images(
+            &baseline, &changed, policy, regions,
+        ) {
+            ComparisonResult::Mismatch { clusters, .. } => clusters,
+            other => panic!("{other:?}"),
+        };
+        let both = Clusters {
+            count: 2,
+            largest: vec![word, dot],
+        };
+        assert_eq!(clusters_of(&EXACT, &PixelRegions::NONE), both);
+        // A share of differing pixels is allowed, but this one is larger.
+        assert_eq!(clusters_of(&pixel(0.001), &PixelRegions::NONE), both);
+        // The classified path: a mask over the dot leaves the word.
+        let masks = [Region {
+            x: 72,
+            y: 48,
+            width: 16,
+            height: 8,
+        }];
+        let masked = PixelRegions {
+            masks: &masks,
+            ..PixelRegions::NONE
+        };
+        assert_eq!(
+            clusters_of(&EXACT, &masked),
+            Clusters {
+                count: 1,
+                largest: vec![word],
+            }
+        );
+        // Text that fails its tolerance is described by its worst tile, not by a cluster.
+        let text = [Region {
+            x: 0,
+            y: 16,
+            width: 32,
+            height: 16,
+        }];
+        let with_text = PixelRegions {
+            masks: &masks,
+            text: &text,
+            text_tolerance: Some(0.05),
+        };
+        assert_eq!(clusters_of(&EXACT, &with_text), Clusters::default());
+        // Text and the dot fail: the dot is where it failed outside text.
+        let text_only = PixelRegions {
+            masks: &[],
+            ..with_text
+        };
+        assert_eq!(
+            clusters_of(&EXACT, &text_only),
+            Clusters {
+                count: 1,
+                largest: vec![dot],
+            }
+        );
+        // The dot is within the allowed share, so text alone fails: the dot is no place of the
+        // failure, though it is counted among the differing pixels.
+        let result = compare_images(&baseline, &changed, &pixel(0.001), &text_only);
+        assert!(
+            matches!(
+                &result,
+                ComparisonResult::Mismatch {
+                    measurement: Measurement::Pixel(PixelAnalysis { diff_pixels: 1, .. }),
+                    clusters: Clusters { count: 0, .. },
+                    ..
+                }
+            ),
+            "{result:?}"
+        );
+    }
+
+    /// An SSIM mismatch is located outside masks and text: a hidden failure is no cluster, and
+    /// text that fails beside another failure is described by its worst tile.
+    #[test]
+    fn test_ssim_mismatch_clusters_leave_out_masks_and_text() {
+        let baseline = ImageBuffer::from_pixel(200, 120, Rgba([255, 255, 255, 255]));
+        let mut changed = baseline.clone();
+        for (left, top, side) in [(20, 10, 3), (150, 90, 4)] {
+            for (x, y) in (0..side).flat_map(|x| (0..side).map(move |y| (x, y))) {
+                changed.put_pixel(left + x, top + y, Rgba([0, 0, 0, 255]));
+            }
+        }
+        let first = [Region {
+            x: 16,
+            y: 8,
+            width: 16,
+            height: 16,
+        }];
+        let masked = PixelRegions {
+            masks: &first,
+            ..PixelRegions::NONE
+        };
+        let with_text = PixelRegions {
+            text: &first,
+            text_tolerance: Some(0.01),
+            ..PixelRegions::NONE
+        };
+        let second = Clusters {
+            count: 1,
+            largest: vec![Cluster {
+                rect: Region {
+                    x: 150,
+                    y: 90,
+                    width: 4,
+                    height: 4,
+                },
+                pixels: 16,
+            }],
+        };
+        for (regions, text_fails) in [(masked, false), (with_text, true)] {
+            let result = compare_images(&baseline, &changed, &SSIM, &regions);
+            let ComparisonResult::Mismatch {
+                measurement: Measurement::Ssim { text, .. },
+                clusters,
+                ..
+            } = result
+            else {
+                panic!("{result:?}");
+            };
+            assert_eq!(text.is_some_and(|text| text.diff_pixels == 9), text_fails);
+            assert_eq!(clusters, second);
+        }
+    }
+
     #[test]
     fn test_execute_pixel_comparison_u64_diff_count() {
         let img1 = ImageBuffer::from_pixel(2, 2, Rgba([255, 0, 0, 255]));
@@ -817,6 +1001,18 @@ mod tests {
                     edge_pixels: 0,
                     text: None
                 }),
+                clusters: Clusters {
+                    count: 1,
+                    largest: vec![Cluster {
+                        rect: Region {
+                            x: 0,
+                            y: 0,
+                            width: 1,
+                            height: 1
+                        },
+                        pixels: 1
+                    }]
+                },
                 diff_image: ImageBuffer::from_fn(2, 2, |x, y| {
                     if (x, y) == (0, 0) {
                         Rgba([255, 0, 255, 255])

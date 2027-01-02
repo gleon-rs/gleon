@@ -111,7 +111,10 @@ impl std::fmt::Display for CaseSummary<'_> {
                     size(report.golden.width, report.golden.height)?,
                     size(report.candidate.width, report.candidate.height)?,
                 )),
-                _ => report.metrics.as_ref().map(text::metrics_summary),
+                _ => report
+                    .metrics
+                    .as_ref()
+                    .map(|metrics| text::metrics_summary(metrics, report.clusters.as_ref())),
             }
             .map(Cow::Owned)
         });
@@ -227,6 +230,23 @@ mod tests {
         assert_eq!(
             CaseSummary(&tiny).to_string(),
             "Mismatch: <0.0001% (1 of 4000000px) differ"
+        );
+        // Without a message the summary of the metrics says where it failed, too.
+        tiny.clusters = Some(gleon_model::case::Clusters {
+            count: 1,
+            largest: vec![gleon_model::case::Cluster {
+                rect: gleon_engine::Region {
+                    x: 3,
+                    y: 4,
+                    width: 1,
+                    height: 1,
+                },
+                pixels: 1,
+            }],
+        });
+        assert_eq!(
+            CaseSummary(&tiny).to_string(),
+            "Mismatch: <0.0001% (1 of 4000000px) differ at (3, 4) 1x1px"
         );
         assert_eq!(status(CaseOutcome::Identical), "Pass");
 

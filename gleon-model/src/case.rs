@@ -24,7 +24,10 @@ use std::{
     time::Duration,
 };
 
-use gleon_engine::{Measurement, PixelAnalysis, Region, SsimAnalysis, config::Zone};
+pub use gleon_engine::{Cluster, Clusters};
+use gleon_engine::{
+    Measurement, PixelAnalysis, Region, SsimAnalysis, clusters::MAX_LISTED, config::Zone,
+};
 use serde::{Deserialize, Deserializer, Serialize};
 use sha2::{Digest as _, Sha256};
 
@@ -94,7 +97,8 @@ pub enum Metrics {
         changed_region: Option<Region>,
         /// Pixels failing the policy.
         failing_pixels: u64,
-        /// Bounding box of the changed pixels that failed the policy.
+        /// Bounding box of the changed pixels that failed the policy, and of every failing area
+        /// without a changed pixel.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         failing_region: Option<Region>,
         /// Distance to the thresholds; negative means that gate is exceeded.
@@ -964,6 +968,13 @@ pub struct CaseReport {
     /// Per-region metrics when `metrics` is present: the whole image, then the worst tile of text
     /// (when text was compared under a tolerance).
     pub regions: Vec<RegionMetrics>,
+    /// Where a mismatch failed: its failing pixels outside text (the strict differences of a
+    /// pixel comparison; in SSIM mode the changed pixels among the failing ones, so fewer than
+    /// `metrics.failing_pixels`, and the failing areas without a changed pixel), grouped into
+    /// clusters of pixels close to each other. Absent when there are none: for every other
+    /// outcome, and for a mismatch of text alone.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub clusters: Option<Clusters>,
     /// The images kept for a failure (a mismatch, a dimension mismatch, a missing golden); absent
     /// for a pass and an error.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1097,6 +1108,7 @@ impl CaseReport {
             return Err(InconsistentCase::TextTolerance);
         }
         self.validate_regions(is_ssim_tolerance)?;
+        self.validate_clusters()?;
         if let Some(Metrics::Pixel {
             tolerated_pixels,
             edge_pixels,
@@ -1137,18 +1149,70 @@ impl CaseReport {
         if !self.regions.iter().all(region_matches) {
             return Err(InconsistentCase::RegionMetrics);
         }
+        let inside_golden =
+            |region: &RegionMetrics| region.rect.is_none_or(|rect| self.golden_holds(&rect));
+        if self.regions.iter().all(inside_golden) {
+            Ok(())
+        } else {
+            Err(InconsistentCase::RegionBounds)
+        }
+    }
+
+    /// Whether `rect` lies inside the golden (when its size is known) and ends within `u32`.
+    fn golden_holds(&self, rect: &Region) -> bool {
         let within = |start: u32, length: u32, size: Option<u32>| {
             start
                 .checked_add(length)
                 .is_some_and(|end| size.is_none_or(|size| end <= size))
         };
-        let inside_golden = |region: &RegionMetrics| {
-            region.rect.is_none_or(|rect| {
-                within(rect.x, rect.width, self.golden.width)
-                    && within(rect.y, rect.height, self.golden.height)
-            })
+        within(rect.x, rect.width, self.golden.width)
+            && within(rect.y, rect.height, self.golden.height)
+    }
+
+    /// Clusters belong to a mismatch that failed outside text: the largest ones are listed in
+    /// order, each with pixels, no more in all than failed, inside the golden.
+    fn validate_clusters(&self) -> Result<(), InconsistentCase> {
+        let Some(clusters) = &self.clusters else {
+            return Ok(());
         };
-        if self.regions.iter().all(inside_golden) {
+        let listed = clusters.largest.len() as u64;
+        let has_pixels = |cluster: &Cluster| {
+            let Region { width, height, .. } = cluster.rect;
+            (1..=u64::from(width) * u64::from(height)).contains(&cluster.pixels)
+        };
+        // None when text alone failed, also beside differing pixels within the allowed share.
+        let failing_pixels = match self.metrics {
+            Some(Metrics::Pixel {
+                diff_pixels,
+                headroom,
+                ..
+            }) if headroom < 0.0 => diff_pixels,
+            Some(Metrics::Ssim { failing_pixels, .. }) => failing_pixels,
+            Some(Metrics::Pixel { .. }) | None => 0,
+        };
+        // Every cluster that is not listed has a pixel at least.
+        let pixels = clusters
+            .largest
+            .iter()
+            .fold(clusters.count.saturating_sub(listed), |sum, cluster| {
+                sum.saturating_add(cluster.pixels)
+            });
+        if self.outcome != CaseOutcome::Mismatch
+            || clusters.count == 0
+            || listed != clusters.count.min(MAX_LISTED as u64)
+            || !clusters.largest.iter().all(has_pixels)
+            || !clusters
+                .largest
+                .is_sorted_by(|before, after| before.pixels >= after.pixels)
+            || pixels > failing_pixels
+        {
+            return Err(InconsistentCase::Clusters);
+        }
+        if clusters
+            .largest
+            .iter()
+            .all(|cluster| self.golden_holds(&cluster.rect))
+        {
             Ok(())
         } else {
             Err(InconsistentCase::RegionBounds)
@@ -1265,9 +1329,18 @@ pub enum InconsistentCase {
     /// metrics), or a `changed`/`failing` region of a comparison that is not SSIM.
     #[error("`regions` are measured in the mode of `comparison.tolerance` (text tiles in pixels)")]
     RegionMetrics,
-    /// A region beyond the golden (when its size is known) or past the end of `u32`.
-    #[error("`regions` lie inside the golden")]
+    /// A region or a cluster beyond the golden (when its size is known) or past the end of
+    /// `u32`.
+    #[error("`regions` and `clusters` lie inside the golden")]
     RegionBounds,
+    /// Clusters of another outcome than a mismatch or of one that failed in text alone, another
+    /// number of them listed than there are (up to [`MAX_LISTED`]), not the largest first, one
+    /// without pixels or with more than its rectangle holds, or more pixels than failed.
+    #[error(
+        "`clusters` belong to a `mismatch` outside text: the {MAX_LISTED} largest in order, each \
+         with the pixels its rectangle can hold, no more in all than failed"
+    )]
+    Clusters,
     /// Tolerated or edge pixels without the pixel options that let them pass.
     #[error("`tolerated_pixels`/`edge_pixels` need the pixel options that let them pass")]
     PixelOptions,
@@ -1354,7 +1427,7 @@ fn optional_artifact_path<'de, D: Deserializer<'de>>(
 pub mod text {
     use std::fmt::Write as _;
 
-    use gleon_engine::Region;
+    use gleon_engine::{Clusters, Region};
 
     use super::Metrics;
     use crate::tolerance::{TextTolerance, Tolerance};
@@ -1487,9 +1560,33 @@ pub mod text {
         )
     }
 
-    /// The metrics of a failed comparison, e.g. `0.02% (1 of 6000px) differ`.
+    /// Where the failing pixels of `clusters` are: how many clusters, and the largest's bounds.
+    fn areas(clusters: Option<&Clusters>) -> Option<(u64, &Region)> {
+        clusters.and_then(|clusters| Some((clusters.count, &clusters.largest.first()?.rect)))
+    }
+
+    /// The listed clusters of a failure in several places, one line each.
+    ///
+    /// E.g. `area (4, 8) 16x32px: 40px`, then `2 more areas` for those not listed (none of them
+    /// larger than the last one); nothing for one cluster (the summary of the metrics names its
+    /// place).
+    pub fn cluster_summaries(clusters: &Clusters) -> impl Iterator<Item = String> + '_ {
+        let listed = clusters.largest.len() as u64;
+        let rest = clusters.count.saturating_sub(listed);
+        let more = format!("{rest} more area{}", if rest == 1 { "" } else { "s" });
+        clusters
+            .largest
+            .iter()
+            .map(|cluster| format!("area {}: {}px", region(&cluster.rect), cluster.pixels))
+            .chain((rest > 0).then_some(more))
+            .filter(|_| clusters.count > 1)
+    }
+
+    /// The metrics of a failed comparison and where its `clusters` are, e.g. `0.02% (1 of
+    /// 6000px) differ at (3, 3) 1x1px` or `0.5% (30 of 6000px) differ in 3 areas, largest at
+    /// (4, 8) 16x32px`.
     #[must_use]
-    pub fn metrics_summary(metrics: &Metrics) -> String {
+    pub fn metrics_summary(metrics: &Metrics, clusters: Option<&Clusters>) -> String {
         match metrics {
             Metrics::Pixel {
                 total_pixels,
@@ -1498,10 +1595,20 @@ pub mod text {
                 text,
                 ..
             } => {
-                let strict = format!(
+                let mut strict = format!(
                     "{}% ({diff_pixels} of {total_pixels}px) differ",
                     percent(*diff_ratio)
                 );
+                match areas(clusters) {
+                    None => {}
+                    Some((1, bounds)) => {
+                        let _infallible = write!(strict, " at {}", region(bounds));
+                    }
+                    Some((count, bounds)) => {
+                        let _infallible =
+                            write!(strict, " in {count} areas, largest at {}", region(bounds));
+                    }
+                }
                 // Text is part of the reason only when it failed: within its tolerance its
                 // differences (another OS's rasterization) are no finding.
                 match text.filter(|text| text.headroom < 0.0) {
@@ -1547,27 +1654,39 @@ pub mod text {
                         percent(text.worst_tile_diff_ratio)
                     );
                 }
-                match failing_region {
-                    Some(bounds) => format!("failing area at {}: {gates}", region(bounds)),
+                let failing_region = failing_region.as_ref().map(|bounds| (1, bounds));
+                match areas(clusters).or(failing_region) {
                     None => gates,
+                    Some((1, bounds)) => format!("failing area at {}: {gates}", region(bounds)),
+                    Some((count, bounds)) => format!(
+                        "{count} failing areas, largest at {}: {gates}",
+                        region(bounds)
+                    ),
                 }
             }
         }
     }
 
-    /// A region of a comparison besides the whole image, with its metrics.
+    /// A region of a comparison besides the whole image, with its metrics; `clusters` are those
+    /// of the comparison (the failing region bounds them all).
     ///
     /// E.g. `changed area (1, 2) 3x4px: min local SSIM 0.500, mean 0.710` or `worst text tile
     /// (0, 0) 16x16px: 18.00% differ`; `None` for the whole image (its metrics are the
     /// comparison's).
     #[must_use]
-    pub fn region_summary(region: &super::RegionMetrics) -> Option<String> {
+    pub fn region_summary(
+        region: &super::RegionMetrics,
+        clusters: Option<&Clusters>,
+    ) -> Option<String> {
         use super::RegionKind;
 
         let name = match region.kind {
             RegionKind::Image => return None,
             RegionKind::Text => "worst text tile",
             RegionKind::Changed => "changed area",
+            RegionKind::Failing if clusters.is_some_and(|clusters| clusters.count > 1) => {
+                "all failing areas"
+            }
             RegionKind::Failing => "failing area",
         };
         let at = region.rect.map(|rect| format!(" {}", self::region(&rect)));
@@ -1727,7 +1846,10 @@ pub mod text {
                 headroom: -1.0 / 6000.0,
                 text: None,
             };
-            assert_eq!(metrics_summary(&pixel), "0.0167% (1 of 6000px) differ");
+            assert_eq!(
+                metrics_summary(&pixel, None),
+                "0.0167% (1 of 6000px) differ"
+            );
             // Text is named only when it failed its tolerance, not for differences within it
             // (another OS's rasterization under the default, which never fails).
             let with_text = |headroom| Metrics::Pixel {
@@ -1745,11 +1867,11 @@ pub mod text {
                 }),
             };
             assert_eq!(
-                metrics_summary(&with_text(0.6)),
+                metrics_summary(&with_text(0.6), None),
                 "0.0167% (1 of 6000px) differ"
             );
             assert_eq!(
-                metrics_summary(&with_text(-0.3)),
+                metrics_summary(&with_text(-0.3), None),
                 "0.0167% (1 of 6000px) differ, text up to 40.00% of a tile"
             );
             // Text alone failed (the strict pixels all match, or there are none).
@@ -1768,7 +1890,7 @@ pub mod text {
                 }),
             };
             assert_eq!(
-                metrics_summary(&text_only),
+                metrics_summary(&text_only, None),
                 "text up to 40.00% of a tile differs"
             );
             let area = Region {
@@ -1778,12 +1900,12 @@ pub mod text {
                 height: 1,
             };
             assert_eq!(
-                metrics_summary(&ssim_metrics(Some(area), -138.0, None)),
+                metrics_summary(&ssim_metrics(Some(area), -138.0, None), None),
                 "failing area at (10, 10) 1x1px: min local SSIM 0.500, colors deviate by up to \
                  146.0 (8-bit units)"
             );
             assert_eq!(
-                metrics_summary(&ssim_metrics(None, 1.0, None)),
+                metrics_summary(&ssim_metrics(None, 1.0, None), None),
                 "min local SSIM 0.500"
             );
             // Text that failed next to failing pixels joins the SSIM gates.
@@ -1794,7 +1916,7 @@ pub mod text {
                 headroom: -0.3,
             };
             assert_eq!(
-                metrics_summary(&ssim_metrics(None, 1.0, Some(failed_text))),
+                metrics_summary(&ssim_metrics(None, 1.0, Some(failed_text)), None),
                 "min local SSIM 0.500, text up to 40.00% of a tile"
             );
             assert_eq!(
@@ -1802,6 +1924,97 @@ pub mod text {
                 "golden is 100x60px, test image is 100x61px"
             );
             assert!(too_large_for_ssim(9, 9).starts_with("9x9 exceeds the SSIM analysis budget"));
+        }
+
+        /// A failure names where its failing pixels are: the place of one cluster, else how
+        /// many there are and the place of the largest.
+        #[test]
+        fn test_summaries_name_the_clusters() {
+            let pixel = Metrics::Pixel {
+                total_pixels: 6000,
+                diff_pixels: 30,
+                tolerated_pixels: 0,
+                edge_pixels: 0,
+                diff_ratio: 0.005,
+                headroom: -0.005,
+                text: Some(super::super::TextMetrics {
+                    pixels: 300,
+                    diff_pixels: 120,
+                    worst_tile_diff_ratio: 0.4,
+                    headroom: -0.3,
+                }),
+            };
+            let cluster = |x, pixels| super::super::Cluster {
+                rect: Region {
+                    x,
+                    y: 8,
+                    width: 16,
+                    height: 32,
+                },
+                pixels,
+            };
+            let one = Clusters {
+                count: 1,
+                largest: vec![cluster(4, 30)],
+            };
+            let three = Clusters {
+                count: 3,
+                largest: vec![cluster(4, 20), cluster(40, 6)],
+            };
+            assert_eq!(
+                metrics_summary(&pixel, Some(&one)),
+                "0.50% (30 of 6000px) differ at (4, 8) 16x32px, text up to 40.00% of a tile"
+            );
+            assert_eq!(
+                metrics_summary(&pixel, Some(&three)),
+                "0.50% (30 of 6000px) differ in 3 areas, largest at (4, 8) 16x32px, text up to \
+                 40.00% of a tile"
+            );
+            // Where an SSIM failure is: its clusters, else (an older report) its failing region.
+            let area = Region {
+                x: 10,
+                y: 10,
+                width: 1,
+                height: 1,
+            };
+            let ssim = ssim_metrics(Some(area), 1.0, None);
+            assert_eq!(
+                metrics_summary(&ssim, None),
+                "failing area at (10, 10) 1x1px: min local SSIM 0.500"
+            );
+            for metrics in [ssim, ssim_metrics(None, 1.0, None)] {
+                assert_eq!(
+                    metrics_summary(&metrics, Some(&one)),
+                    "failing area at (4, 8) 16x32px: min local SSIM 0.500"
+                );
+            }
+            assert_eq!(
+                metrics_summary(&ssim, Some(&three)),
+                "3 failing areas, largest at (4, 8) 16x32px: min local SSIM 0.500"
+            );
+            // Reports list the clusters of a failure in several places, and count the rest.
+            assert_eq!(cluster_summaries(&one).count(), 0);
+            assert_eq!(
+                cluster_summaries(&three).collect::<Vec<_>>(),
+                [
+                    "area (4, 8) 16x32px: 20px",
+                    "area (40, 8) 16x32px: 6px",
+                    "1 more area"
+                ]
+            );
+            let many = Clusters {
+                count: 4,
+                ..three.clone()
+            };
+            // Not "smaller": they can be as large as the last one listed.
+            assert_eq!(cluster_summaries(&many).last().unwrap(), "2 more areas");
+            let listed = Clusters { count: 2, ..three };
+            assert_eq!(cluster_summaries(&listed).count(), 2);
+            let unlisted = Clusters {
+                count: 1,
+                largest: Vec::new(),
+            };
+            assert_eq!(cluster_summaries(&unlisted).count(), 0, "one is no list");
         }
 
         #[test]
@@ -1828,7 +2041,7 @@ pub mod text {
                 },
             };
             assert_eq!(
-                region_summary(&text_tile).as_deref(),
+                region_summary(&text_tile, None).as_deref(),
                 Some("worst text tile (0, 16) 16x16px: 18.00% differ")
             );
             let changed = RegionMetrics {
@@ -1837,13 +2050,40 @@ pub mod text {
                 metrics: ssim_metrics(None, 1.0, None),
             };
             assert_eq!(
-                region_summary(&changed).as_deref(),
+                region_summary(&changed, None).as_deref(),
                 Some("changed area (0, 16) 16x16px: min local SSIM 0.500, mean 0.900")
             );
             // The whole image's metrics are the comparison's.
             assert_eq!(
-                region_summary(&RegionMetrics::whole_image(ssim_metrics(None, 1.0, None))),
+                region_summary(
+                    &RegionMetrics::whole_image(ssim_metrics(None, 1.0, None)),
+                    None
+                ),
                 None
+            );
+            // The failing region bounds every failing area: it is one only when there is one.
+            let failing = RegionMetrics {
+                kind: RegionKind::Failing,
+                ..changed
+            };
+            let clusters = |count| Clusters {
+                count,
+                largest: Vec::new(),
+            };
+            for (clusters, name) in [
+                (None, "failing area"),
+                (Some(clusters(1)), "failing area"),
+                (Some(clusters(2)), "all failing areas"),
+            ] {
+                assert_eq!(
+                    region_summary(&failing, clusters.as_ref()).unwrap(),
+                    format!("{name} (0, 16) 16x16px: min local SSIM 0.500, mean 0.900")
+                );
+            }
+            assert!(
+                region_summary(&changed, Some(&clusters(2)))
+                    .unwrap()
+                    .starts_with("changed area (0, 16)")
             );
         }
     }
@@ -2493,6 +2733,7 @@ mod tests {
             message: Some("candidate image: bad".to_owned()),
             metrics: None,
             regions: vec![],
+            clusters: None,
             artifacts: None,
             timings_ms: CaseTimings::new(Duration::from_millis(1), None),
             run_id: Some(RunId::new("local").unwrap()),
@@ -2622,6 +2863,7 @@ mod tests {
             message: None,
             metrics: None,
             regions: vec![],
+            clusters: None,
             artifacts: None,
             timings_ms: CaseTimings::new(Duration::from_millis(1), None),
             run_id: None,
@@ -2901,6 +3143,59 @@ mod tests {
         let metrics = serde_json::json!({
             "kind": "pixel", "total_pixels": 4, "diff_pixels": 0, "diff_ratio": 0.0, "headroom": 0.0
         });
+        // `count` clusters, the listed ones as (x, width in a row of 2 pixels, pixels).
+        let clusters = |count: u64, listed: &[(u32, u32, u64)]| {
+            let largest: Vec<_> = listed
+                .iter()
+                .map(|&(x, width, pixels)| {
+                    serde_json::json!({
+                        "rect": {"x": x, "y": 0, "width": width, "height": 2}, "pixels": pixels
+                    })
+                })
+                .collect();
+            serde_json::json!({"count": count, "largest": largest})
+        };
+        // A mismatch of a 4x4 golden with `clusters`.
+        let failed = |clusters: serde_json::Value| {
+            serde_json::json!({
+                "outcome": "mismatch",
+                "metrics": {
+                    "kind": "pixel", "total_pixels": 16, "diff_pixels": 8, "diff_ratio": 0.5,
+                    "headroom": -0.5
+                },
+                "golden": {"path": "a.png", "sha256": "1".repeat(64), "width": 4, "height": 4},
+                "clusters": clusters
+            })
+        };
+        let text = serde_json::json!({
+            "pixels": 4, "diff_pixels": 4, "worst_tile_diff_ratio": 0.5, "headroom": -0.4
+        });
+        // The same under a tolerance, with failing text and `diff_pixels` outside it.
+        let text_failed = |diff_pixels: u64, headroom: f64, clusters: serde_json::Value| {
+            let mut patch = failed(clusters);
+            patch["metrics"]["diff_pixels"] = diff_pixels.into();
+            patch["metrics"]["diff_ratio"] = (diff_pixels as f64 / 16.0).into();
+            patch["metrics"]["headroom"] = headroom.into();
+            patch["metrics"]["text"] = text.clone();
+            patch["comparison"] = serde_json::json!({
+                "tolerance": {"kind": "pixel", "max_diff_ratio": 0.5},
+                "masks": [], "policy_version": 4, "text_tolerance": 0.1
+            });
+            patch
+        };
+        // The same in SSIM mode.
+        let ssim_failed = |failing_pixels: u64, clusters: serde_json::Value| {
+            let mut patch = text_failed(0, 0.0, clusters);
+            patch["metrics"] = serde_json::json!({
+                "kind": "ssim", "min_ssim": 0.9, "mean_ssim": 0.9, "max_excess": 0.0,
+                "peak_excess": 0.0, "changed_pixels": 4, "failing_pixels": failing_pixels,
+                "headroom": {"similarity": 0.1, "color": 8.0}, "text": text.clone()
+            });
+            patch["comparison"]["tolerance"] = serde_json::json!({
+                "kind": "ssim", "min_similarity": 0.8, "color_tolerance": 8.0
+            });
+            patch
+        };
         for (patch, expected) in [
             (
                 serde_json::json!({"error_kind": "io"}),
@@ -3050,15 +3345,118 @@ mod tests {
                 }),
                 InconsistentCase::TextTolerance,
             ),
+            // Clusters of an outcome that is no mismatch.
+            (
+                serde_json::json!({"clusters": clusters(1, &[(0, 1, 1)])}),
+                InconsistentCase::Clusters,
+            ),
+            (
+                serde_json::json!({
+                    "outcome": "match", "artifacts": null, "metrics": metrics,
+                    "golden": {"path": "a.png", "sha256": "1".repeat(64)},
+                    "clusters": clusters(1, &[(0, 1, 1)])
+                }),
+                InconsistentCase::Clusters,
+            ),
+            // None listed, more listed than counted, one without pixels, one with more pixels
+            // than its rectangle holds.
+            (failed(clusters(0, &[])), InconsistentCase::Clusters),
+            (failed(clusters(2, &[])), InconsistentCase::Clusters),
+            (
+                failed(clusters(1, &[(0, 1, 1), (2, 1, 1)])),
+                InconsistentCase::Clusters,
+            ),
+            (
+                failed(clusters(1, &[(0, 1, 0)])),
+                InconsistentCase::Clusters,
+            ),
+            (
+                failed(clusters(1, &[(0, 2, 5)])),
+                InconsistentCase::Clusters,
+            ),
+            // Fewer listed than there are, more than are ever listed, not the largest first.
+            (
+                failed(clusters(3, &[(0, 1, 1), (2, 1, 1)])),
+                InconsistentCase::Clusters,
+            ),
+            (
+                failed(clusters(9, &[(0, 1, 1); 9])),
+                InconsistentCase::Clusters,
+            ),
+            (
+                failed(clusters(2, &[(0, 1, 1), (2, 1, 2)])),
+                InconsistentCase::Clusters,
+            ),
+            // More pixels than failed, counting at least one for each cluster that is not listed.
+            (
+                failed(clusters(3, &[(0, 2, 4), (2, 2, 4), (0, 1, 1)])),
+                InconsistentCase::Clusters,
+            ),
+            (
+                failed(clusters(9, &[(0, 1, 1); 8])),
+                InconsistentCase::Clusters,
+            ),
+            // Text alone failed: nothing outside it differs, or a share the tolerance allows.
+            (
+                text_failed(0, 0.0, clusters(1, &[(0, 1, 1)])),
+                InconsistentCase::Clusters,
+            ),
+            (
+                text_failed(2, 0.375, clusters(1, &[(0, 1, 1)])),
+                InconsistentCase::Clusters,
+            ),
+            (
+                ssim_failed(0, clusters(1, &[(0, 1, 1)])),
+                InconsistentCase::Clusters,
+            ),
+            (
+                ssim_failed(3, clusters(1, &[(0, 2, 4)])),
+                InconsistentCase::Clusters,
+            ),
+            // A cluster beyond the golden.
+            (
+                failed(clusters(1, &[(3, 2, 2)])),
+                InconsistentCase::RegionBounds,
+            ),
         ] {
             let mut broken = valid.clone();
             for (key, value) in patch.as_object().unwrap() {
                 broken[key] = value.clone();
             }
+            let parsed = parse(&broken);
             assert!(
-                matches!(parse(&broken), Err(CaseParseError::Inconsistent(e)) if e == expected),
-                "{patch}"
+                matches!(&parsed, Err(CaseParseError::Inconsistent(e)) if *e == expected),
+                "{patch}: {:?}",
+                parsed.map(|_| "accepted")
             );
         }
+
+        // A mismatch says where it failed, also beside failing text; the report is written back
+        // as it was read.
+        for patch in [
+            failed(clusters(2, &[(0, 2, 4), (3, 1, 2)])),
+            failed(clusters(8, &[(0, 1, 1); 8])),
+            text_failed(8, -0.25, clusters(1, &[(0, 2, 4)])),
+            ssim_failed(4, clusters(1, &[(0, 2, 4)])),
+        ] {
+            let mut located = valid.clone();
+            for (key, value) in patch.as_object().unwrap() {
+                located[key] = value.clone();
+            }
+            let report = parse(&located).unwrap_or_else(|e| panic!("{patch}: {e}"));
+            let written = serde_json::to_value(&report).unwrap();
+            assert_eq!(written["clusters"], patch["clusters"]);
+        }
+        // More clusters than are listed.
+        let mut many = valid.clone();
+        let mut patch = failed(clusters(9, &[(0, 1, 1); 8]));
+        patch["metrics"]["diff_pixels"] = 9.into();
+        for (key, value) in patch.as_object().unwrap() {
+            many[key] = value.clone();
+        }
+        assert_eq!(parse(&many).unwrap().clusters.unwrap().count, 9);
+        // A report without clusters has no such field.
+        let plain = serde_json::to_value(parse(&valid).unwrap()).unwrap();
+        assert!(plain.get("clusters").is_none(), "{plain}");
     }
 }

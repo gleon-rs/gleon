@@ -19,6 +19,17 @@
       "description": "The image of this run.",
       "$ref": "#/$defs/CandidateImage"
     },
+    "clusters": {
+      "description": "Where a mismatch failed: its failing pixels outside text (the strict differences of a\npixel comparison; in SSIM mode the changed pixels among the failing ones, so fewer than\n`metrics.failing_pixels`, and the failing areas without a changed pixel), grouped into\nclusters of pixels close to each other. Absent when there are none: for every other\noutcome, and for a mismatch of text alone.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Clusters"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
     "comparison": {
       "description": "How the images were compared.",
       "$ref": "#/$defs/Comparison"
@@ -294,6 +305,53 @@
         "total"
       ]
     },
+    "Cluster": {
+      "description": "Failing pixels close to each other.\n\nIn SSIM mode these are the changed pixels among the failing ones, so a cluster can have fewer\nthan the analysis counts: that one also counts the unchanged pixels around a change, in\nwhose windows it fails. Only a failing area without any changed pixel is counted whole.",
+      "type": "object",
+      "properties": {
+        "pixels": {
+          "description": "Its failing pixels.",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 1
+        },
+        "rect": {
+          "description": "Bounding box of the cluster's failing pixels.",
+          "$ref": "#/$defs/Region"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "rect",
+        "pixels"
+      ]
+    },
+    "Clusters": {
+      "description": "The clusters of a mismatch.\n\nSerialized only when there are some: a case report without any has no `clusters`.",
+      "type": "object",
+      "properties": {
+        "count": {
+          "description": "How many there are.",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 1
+        },
+        "largest": {
+          "description": "Those with the most failing pixels, at most 8, the largest first; equal ones in reading\norder of their first square.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Cluster"
+          },
+          "maxItems": 8,
+          "minItems": 1
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "count",
+        "largest"
+      ]
+    },
     "Comparison": {
       "description": "How the images were compared.",
       "type": "object",
@@ -513,7 +571,7 @@
               "minimum": 0
             },
             "failing_region": {
-              "description": "Bounding box of the changed pixels that failed the policy.",
+              "description": "Bounding box of the changed pixels that failed the policy, and of every failing area\nwithout a changed pixel.",
               "anyOf": [
                 {
                   "$ref": "#/$defs/Region"
@@ -678,6 +736,7 @@
           "minimum": 0
         }
       },
+      "additionalProperties": false,
       "required": [
         "x",
         "y",

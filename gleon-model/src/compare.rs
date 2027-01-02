@@ -16,7 +16,7 @@ use image::{
 };
 
 use crate::{
-    case::{CaseErrorKind, Metrics, RegionMetrics, text},
+    case::{CaseErrorKind, Clusters, Metrics, RegionMetrics, text},
     tolerance::{TextTolerance, Tolerance},
 };
 
@@ -119,6 +119,9 @@ pub enum Compared {
         metrics: Metrics,
         /// The compared regions: the whole image, then the worst tile of text (if any).
         regions: Vec<RegionMetrics>,
+        /// Where it failed: the failing pixels outside text, grouped; `None` when only text
+        /// failed.
+        clusters: Option<Clusters>,
         /// The PNG-encoded diff visualization.
         diff_png: Vec<u8>,
     },
@@ -250,12 +253,14 @@ pub fn compare(
                 }
                 ComparisonResult::Mismatch {
                     measurement,
+                    clusters,
                     diff_image,
                 } => {
                     let (metrics, regions) = measured(measurement)?;
                     Compared::Mismatch {
                         metrics,
                         regions,
+                        clusters: (clusters.count > 0).then_some(clusters),
                         diff_png: encode_png(&diff_image).map_err(CompareError::Diff)?,
                     }
                 }

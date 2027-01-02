@@ -11,7 +11,12 @@
 
 use image::RgbaImage;
 
-use crate::{Pixels, par, ssim::Region};
+use crate::{
+    Pixels,
+    clusters::{Clusters, Grid},
+    par,
+    ssim::Region,
+};
 
 /// Side of the square tiles a text region is judged in: every square of this side inside the
 /// region, wherever it starts.
@@ -234,6 +239,63 @@ impl Compared {
 }
 
 impl Compared {
+    /// The strict differences of the compared `baseline` and `actual` (the magenta pixels of
+    /// [`Self::diff_image`]), grouped into clusters; text and tolerated pixels are none.
+    ///
+    /// # Panics
+    /// Panics if the images are not the compared ones (another size).
+    #[must_use]
+    pub fn clusters<'a>(
+        &self,
+        baseline: impl Into<Pixels<'a>>,
+        actual: impl Into<Pixels<'a>>,
+    ) -> Clusters {
+        let (baseline, actual) = (baseline.into(), actual.into());
+        let (width, height) = same_size(baseline, actual);
+        let (width, height) = (width as usize, height as usize);
+        if self.analysis.diff_pixels == 0 {
+            return Clusters::default();
+        }
+        let mut grid = Grid::new(width, height);
+        let pixels_per_row = width.max(1);
+        if let Some(classes) = &self.classes {
+            assert_eq!(
+                classes.len(),
+                width * height,
+                "Image dimensions must match the comparison"
+            );
+            for (y, row) in classes.chunks_exact(pixels_per_row).enumerate() {
+                for (x, _) in row
+                    .iter()
+                    .enumerate()
+                    .filter(|&(_, &class)| class == Class::StrictDiff)
+                {
+                    grid.add(x, y);
+                }
+            }
+        } else {
+            // Every pixel was compared strictly: an equal row is one `memcmp`.
+            let rows = baseline
+                .raw()
+                .chunks_exact(pixels_per_row * 4)
+                .zip(actual.raw().chunks_exact(pixels_per_row * 4));
+            for (y, (expected, found)) in rows.enumerate() {
+                if expected == found {
+                    continue;
+                }
+                let pixels = expected
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
+                    .zip(found.as_chunks::<4>().0);
+                for (x, _) in pixels.enumerate().filter(|(_, (b, a))| b != a) {
+                    grid.add(x, y);
+                }
+            }
+        }
+        grid.clusters()
+    }
+
     /// Repaints the text regions of an SSIM `diff` (whose analysis had them painted out) from
     /// `baseline`: faded like the rest of it, differing text yellow, or orange when the text
     /// failed its tolerance. Nothing without text.
@@ -1454,6 +1516,46 @@ mod tests {
         // Detected in either image: the pixel is also anti-aliased the other way round.
         let reversed = compare(&actual, &baseline, &PixelRegions::NONE, &aa).analysis;
         assert_eq!(reversed.diff_pixels, 0);
+    }
+
+    /// Pixels an option lets pass are in no cluster and connect none: two dots stay apart
+    /// although the redrawn edge between them touches the squares of both.
+    #[test]
+    fn test_passing_pixels_are_in_no_cluster() {
+        let frame = |edge: u8| {
+            ImageBuffer::from_fn(32, 16, |x, _| match x {
+                0..12 => BLACK,
+                12 => Rgba([edge, edge, edge, 255]),
+                _ => WHITE,
+            })
+        };
+        let baseline = frame(128);
+        let mut actual = frame(100);
+        actual.put_pixel(4, 8, WHITE);
+        actual.put_pixel(20, 8, BLACK);
+        let clusters = |options| {
+            compare(&baseline, &actual, &PixelRegions::NONE, &options).clusters(&baseline, &actual)
+        };
+        let connected = clusters(PixelOptions::STRICT);
+        assert_eq!((connected.count, connected.largest[0].pixels), (1, 18));
+        let dot = |x| crate::Cluster {
+            rect: region(x, 8, 1, 1),
+            pixels: 1,
+        };
+        for passing in [
+            options(28, false, 0),
+            options(0, true, 0),
+            options(0, false, 60),
+        ] {
+            assert_eq!(
+                clusters(passing),
+                Clusters {
+                    count: 2,
+                    largest: vec![dot(4), dot(20)],
+                },
+                "{passing:?}"
+            );
+        }
     }
 
     #[test]
