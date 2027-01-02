@@ -1560,7 +1560,7 @@ pub mod text {
         )
     }
 
-    /// Where the failing pixels of `clusters` are: how many clusters, and the largest's bounds.
+    /// Where the failing pixels of `clusters` are: how many clusters, and the bounds of the largest.
     fn areas(clusters: Option<&Clusters>) -> Option<(u64, &Region)> {
         clusters.and_then(|clusters| Some((clusters.count, &clusters.largest.first()?.rect)))
     }
