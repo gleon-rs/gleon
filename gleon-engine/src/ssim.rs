@@ -28,7 +28,11 @@
 use image::RgbaImage;
 use serde::{Deserialize, Serialize};
 
-use crate::{Pixels, par};
+use crate::{
+    Pixels,
+    clusters::{Clusters, Grid},
+    par,
+};
 
 /// Largest image (in pixels, 4096x4096) admitted to [`analyze`].
 ///
@@ -75,6 +79,7 @@ pub struct SsimPolicy {
 /// An axis-aligned pixel rectangle.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
 pub struct Region {
     /// Left edge.
     pub x: u32,
@@ -146,7 +151,8 @@ pub struct SsimAnalysis {
     pub changed_region: Option<Region>,
     /// Number of full-resolution pixels failing the policy.
     pub failing_pixels: u64,
-    /// Bounding box of the changed pixels responsible for the failure.
+    /// Bounding box of the changed pixels responsible for the failure, and of every failing area
+    /// without a changed pixel (`None` when the policy passed).
     pub failing_region: Option<Region>,
     /// The metrics inside [`Self::changed_region`] (`None` for identical images): where the
     /// noise (or the change) is, without the unchanged rest diluting the mean.
@@ -216,7 +222,6 @@ impl BBox {
     }
 
     fn to_region(self) -> Option<Region> {
-        let to_u32 = |v: usize| u32::try_from(v).unwrap_or(u32::MAX);
         self.0.map(|r| Region {
             x: to_u32(r.x0),
             y: to_u32(r.y0),
@@ -300,6 +305,21 @@ struct EnvelopeGate {
     peak_excess: f32,
 }
 
+/// A coordinate or the index of a pixel: the analysis budget is far below 2^32 pixels.
+fn to_u32(index: usize) -> u32 {
+    u32::try_from(index).unwrap_or(u32::MAX)
+}
+
+/// The indices of the pixel at `index` of a plane over `rect` and of its (up to 8) neighbors in
+/// the plane.
+fn neighbors(index: u32, rect: Rect) -> impl Iterator<Item = usize> {
+    let (index, width, height) = (index as usize, rect.width(), rect.height());
+    let (x, y) = (index % width, index / width);
+    (y.saturating_sub(1)..=(y + 1).min(height - 1)).flat_map(move |near_y| {
+        (x.saturating_sub(1)..=(x + 1).min(width - 1)).map(move |near_x| near_y * width + near_x)
+    })
+}
+
 /// Unexplained pixels over `changed`, grouped into regions.
 fn envelope_gate(base: Img<'_>, cand: Img<'_>, changed: Rect, tolerance: f32) -> EnvelopeGate {
     let cw = changed.width();
@@ -326,15 +346,7 @@ fn envelope_gate(base: Img<'_>, cand: Img<'_>, changed: Rect, tolerance: f32) ->
     // 8-connected components of unexplained pixels. Indices are `u32` (the analysis budget is far
     // below 2^32 pixels) and no per-component list is kept: a failing component is re-flooded to
     // mark it, so the workspace stays at a few bytes per pixel.
-    let (ch, unexplained) = (changed.height(), |i: usize| excess[i] > tolerance);
-    let neighbors = |i: u32| {
-        let i = i as usize;
-        let (cx, cy) = (i % cw, i / cw);
-        (cy.saturating_sub(1)..=(cy + 1).min(ch - 1)).flat_map(move |ny| {
-            (cx.saturating_sub(1)..=(cx + 1).min(cw - 1)).map(move |nx| ny * cw + nx)
-        })
-    };
-    let to_u32 = |i: usize| u32::try_from(i).unwrap_or(u32::MAX);
+    let unexplained = |i: usize| excess[i] > tolerance;
     let mut max_excess = 0.0f32;
     let mut failing = vec![false; excess.len()];
     let mut seen = vec![false; excess.len()];
@@ -349,7 +361,7 @@ fn envelope_gate(base: Img<'_>, cand: Img<'_>, changed: Rect, tolerance: f32) ->
         while let Some(i) = stack.pop() {
             size += 1;
             strongest = strongest.max(excess[i as usize]);
-            for n in neighbors(i) {
+            for n in neighbors(i, changed) {
                 if !seen[n] && unexplained(n) {
                     seen[n] = true;
                     stack.push(to_u32(n));
@@ -361,7 +373,7 @@ fn envelope_gate(base: Img<'_>, cand: Img<'_>, changed: Rect, tolerance: f32) ->
             failing[start] = true;
             stack.push(to_u32(start));
             while let Some(i) = stack.pop() {
-                for n in neighbors(i) {
+                for n in neighbors(i, changed) {
                     if !failing[n] && unexplained(n) {
                         failing[n] = true;
                         stack.push(to_u32(n));
@@ -565,11 +577,22 @@ pub fn analyze<'a>(
     actual: impl Into<Pixels<'a>>,
     policy: &SsimPolicy,
 ) -> SsimAnalysis {
-    analyze_with(baseline, actual, policy, false).0
+    analyze_with(baseline, actual, policy, false).analysis
 }
 
-/// [`analyze`] with the diff visualization of a failure when `render_diff`: the baseline faded
-/// out, tolerated differences in yellow, failing pixels in red (`None` for a pass).
+/// What [`analyze_with`] found.
+pub(crate) struct Analyzed {
+    /// What the policy measured.
+    pub(crate) analysis: SsimAnalysis,
+    /// Where it failed ([`locate`]), when asked to explain; none for a pass.
+    pub(crate) clusters: Clusters,
+    /// The diff visualization of a failure, when asked to explain.
+    pub(crate) diff: Option<RgbaImage>,
+}
+
+/// [`analyze`], and when asked to `explain` the clusters of a failure and its diff visualization:
+/// the baseline faded out, tolerated differences in yellow, failing pixels in red (`None` for a
+/// pass).
 ///
 /// # Panics
 /// Like [`analyze`].
@@ -577,8 +600,8 @@ pub(crate) fn analyze_with<'a>(
     baseline: impl Into<Pixels<'a>>,
     actual: impl Into<Pixels<'a>>,
     policy: &SsimPolicy,
-    render_diff: bool,
-) -> (SsimAnalysis, Option<RgbaImage>) {
+    explain: bool,
+) -> Analyzed {
     let (baseline, actual) = (baseline.into(), actual.into());
     assert_eq!(
         baseline.dimensions(),
@@ -603,19 +626,11 @@ pub(crate) fn analyze_with<'a>(
     };
 
     let Some((changed, changed_pixels)) = diff_bbox(base, cand) else {
-        let identical = SsimAnalysis {
-            mean_ssim: 1.0,
-            min_ssim: 1.0,
-            max_excess: 0.0,
-            peak_excess: 0.0,
-            changed_pixels: 0,
-            changed_region: None,
-            failing_pixels: 0,
-            failing_region: None,
-            changed_local: None,
-            failing_local: None,
+        return Analyzed {
+            analysis: IDENTICAL,
+            clusters: Clusters::default(),
+            diff: None,
         };
-        return (identical, None);
     };
 
     #[expect(
@@ -630,21 +645,21 @@ pub(crate) fn analyze_with<'a>(
         peak_excess,
     } = envelope_gate(base, cand, changed, tolerance);
     let (coarse_eval, coarse_ssim, ssim_sum, min_ssim) = structural_gate(base, cand, changed);
-    let Failing {
-        rect: fail_rect,
-        mask: failing,
-        pixels: failing_pixels,
-        region: failing_region,
-        inside_changed,
-    } = failing_mask(
+    let failing = failing_mask(
         base,
-        cand,
         changed,
         &envelope_fails,
         coarse_eval,
         &coarse_ssim,
         policy.min_similarity,
     );
+    let (failing_region, clusters) = locate(base, cand, &failing, explain);
+    let Failing {
+        rect: fail_rect,
+        mask: failing,
+        pixels: failing_pixels,
+        inside_changed,
+    } = failing;
 
     let coarse_total = (width.div_ceil(2) * height.div_ceil(2)) as u64;
     let coarse_evaluated = (coarse_eval.width() * coarse_eval.height()) as u64;
@@ -653,8 +668,8 @@ pub(crate) fn analyze_with<'a>(
         reason = "pixel counts are far below 2^52, so the f64 conversion is exact"
     )]
     let mean_ssim = (ssim_sum + (coarse_total - coarse_evaluated) as f64) / coarse_total as f64;
-    let diff_image = (render_diff && failing_pixels > 0)
-        .then(|| self::render_diff(base, cand, fail_rect, &failing));
+    let diff_image =
+        (explain && failing_pixels > 0).then(|| render_diff(base, cand, fail_rect, &failing));
     let planes = Planes {
         changed,
         excess: &excess,
@@ -681,8 +696,26 @@ pub(crate) fn analyze_with<'a>(
         }),
         failing_local: failing_region.0.map(|rect| planes.local(rect)),
     };
-    (analysis, diff_image)
+    Analyzed {
+        analysis,
+        clusters,
+        diff: diff_image,
+    }
 }
+
+/// The analysis of identical images.
+const IDENTICAL: SsimAnalysis = SsimAnalysis {
+    mean_ssim: 1.0,
+    min_ssim: 1.0,
+    max_excess: 0.0,
+    peak_excess: 0.0,
+    changed_pixels: 0,
+    changed_region: None,
+    failing_pixels: 0,
+    failing_region: None,
+    changed_local: None,
+    failing_local: None,
+};
 
 /// The full-resolution pixels failing the policy.
 struct Failing {
@@ -692,8 +725,6 @@ struct Failing {
     mask: Vec<bool>,
     /// Their number.
     pixels: u64,
-    /// Bounding box of the failing pixels that changed, else of all failing ones.
-    region: BBox,
     /// Failing pixels inside the bounding box of the changed pixels.
     inside_changed: u64,
 }
@@ -702,7 +733,6 @@ struct Failing {
 /// `coarse_ssim` (over `coarse_eval`) below `min_similarity`.
 fn failing_mask(
     base: Img<'_>,
-    cand: Img<'_>,
     changed: Rect,
     envelope_fails: &[bool],
     coarse_eval: Rect,
@@ -718,7 +748,6 @@ fn failing_mask(
     let fw = rect.width();
     let mut mask = vec![false; fw * rect.height()];
     let (mut pixels, mut inside_changed) = (0u64, 0u64);
-    let (mut changed_failing, mut any_failing) = (BBox::default(), BBox::default());
     for y in rect.y0..rect.y1 {
         for x in rect.x0..rect.x1 {
             let in_changed = changed.contains(x, y);
@@ -732,10 +761,6 @@ fn failing_mask(
                 mask[(y - rect.y0) * fw + (x - rect.x0)] = true;
                 pixels += 1;
                 inside_changed += u64::from(in_changed);
-                any_failing.add(x, y);
-                if base.rgba(x, y) != cand.rgba(x, y) {
-                    changed_failing.add(x, y);
-                }
             }
         }
     }
@@ -744,12 +769,70 @@ fn failing_mask(
         mask,
         pixels,
         inside_changed,
-        region: if changed_failing.0.is_some() {
-            changed_failing
-        } else {
-            any_failing
-        },
     }
+}
+
+/// Where the policy failed: the bounding box of the pixels a failure is reported at, and their
+/// clusters when asked to `group` them.
+///
+/// Those are the failing pixels that changed: the unchanged ones under the same failing windows
+/// would only widen every cluster by the window. An area of connected failing pixels (8-connected)
+/// none of which changed is reported whole, whatever fails elsewhere: a change around it that
+/// passes at its own pixels can fail the window in its middle.
+fn locate(base: Img<'_>, cand: Img<'_>, failing: &Failing, group: bool) -> (BBox, Clusters) {
+    let (mut bounds, rect) = (BBox::default(), failing.rect);
+    if failing.pixels == 0 {
+        return (bounds, Clusters::default());
+    }
+    let width = rect.width();
+    let differs = |x: usize, y: usize| base.rgba(x, y) != cand.rgba(x, y);
+    let mut grid = group.then(|| Grid::new(base.width, base.height));
+    let mut report = |x: usize, y: usize| {
+        bounds.add(x, y);
+        if let Some(grid) = &mut grid {
+            grid.add(x, y);
+        }
+    };
+
+    // The unchanged failing pixels; what stays set below is connected to no changed one.
+    let mut apart = failing.mask.clone();
+    let (mut unchanged, mut pending) = (failing.pixels, Vec::<u32>::new());
+    for (x, y) in set_pixels(&failing.mask, rect).filter(|&(x, y)| differs(x, y)) {
+        apart[(y - rect.y0) * width + (x - rect.x0)] = false;
+        unchanged -= 1;
+        report(x, y);
+    }
+    if unchanged > 0 {
+        for start in 0..apart.len() {
+            // A failing neighbor that is not set (any more) changed, or is connected to one that did.
+            let is_connected = |near: usize| failing.mask[near] && !apart[near];
+            if !apart[start] || !neighbors(to_u32(start), rect).any(is_connected) {
+                continue;
+            }
+            apart[start] = false;
+            pending.push(to_u32(start));
+            while let Some(index) = pending.pop() {
+                for near in neighbors(index, rect) {
+                    if std::mem::take(&mut apart[near]) {
+                        pending.push(to_u32(near));
+                    }
+                }
+            }
+        }
+        for (x, y) in set_pixels(&apart, rect) {
+            report(x, y);
+        }
+    }
+    (bounds, grid.map_or_default(Grid::clusters))
+}
+
+/// The pixels of the image set in `mask` (over `rect`), row by row.
+fn set_pixels(mask: &[bool], rect: Rect) -> impl Iterator<Item = (usize, usize)> + '_ {
+    let rows = mask.chunks_exact(rect.width().max(1));
+    rows.zip(rect.y0..).flat_map(move |(row, y)| {
+        let cells = row.iter().zip(rect.x0..);
+        cells.filter_map(move |(&set, x)| set.then_some((x, y)))
+    })
 }
 
 /// The planes of one analysis, for the metrics of a region ([`SsimRegion`]).
@@ -989,7 +1072,9 @@ mod tests {
         assert_eq!((a.mean_ssim, a.min_ssim, a.max_excess), (1.0, 1.0, 0.0));
         assert_eq!((a.peak_excess, a.changed_pixels), (0.0, 0));
         assert_eq!((a.changed_region, a.failing_region), (None, None));
-        assert!(analyze_with(&img, &img, &POLICY, true).1.is_none());
+        let identical = analyze_with(&img, &img, &POLICY, true);
+        assert!(identical.diff.is_none());
+        assert_eq!(identical.clusters, Clusters::default());
     }
 
     #[test]
@@ -1050,7 +1135,8 @@ mod tests {
         assert_eq!(a.changed_pixels, 32);
     }
 
-    /// Without a diff, the analysis is the same but for the image it does not render.
+    /// For a verdict alone the analysis is the same, without the diff and the clusters that
+    /// explain a failure.
     #[test]
     fn test_analyze_without_diff_renders_nothing_else_alike() {
         let base = solid(64, 64, [255, 255, 255, 255]);
@@ -1058,10 +1144,12 @@ mod tests {
         cand.put_pixel(20, 30, Rgba([0, 0, 0, 255]));
         let rendered = analyze_with(&base, &cand, &POLICY, true);
         let skipped = analyze_with(&base, &cand, &POLICY, false);
-        assert!(!skipped.0.passed());
-        assert!(rendered.1.is_some() && skipped.1.is_none());
-        assert_eq!(rendered.0, skipped.0);
-        assert_eq!(analyze(&base, &cand, &POLICY), skipped.0);
+        assert!(!skipped.analysis.passed());
+        assert!(rendered.diff.is_some() && skipped.diff.is_none());
+        assert_eq!(rendered.analysis, skipped.analysis);
+        assert_eq!(rendered.clusters.count, 1);
+        assert_eq!(skipped.clusters, Clusters::default());
+        assert_eq!(analyze(&base, &cand, &POLICY), skipped.analysis);
     }
 
     #[test]
@@ -1081,7 +1169,19 @@ mod tests {
                 height: 1
             })
         );
-        assert!(analyze_with(&base, &cand, &POLICY, true).1.is_some());
+        let found = analyze_with(&base, &cand, &POLICY, true);
+        assert!(found.diff.is_some());
+        // The one failing pixel is the one cluster.
+        assert_eq!(
+            found.clusters,
+            Clusters {
+                count: 1,
+                largest: vec![crate::Cluster {
+                    rect: a.failing_region.unwrap(),
+                    pixels: 1,
+                }],
+            }
+        );
     }
 
     #[test]
@@ -1130,6 +1230,192 @@ mod tests {
         assert!(fits_analysis_budget(4096, 4096));
         assert!(fits_analysis_budget(2400, 1800));
         assert!(!fits_analysis_budget(4097, 4096));
+    }
+
+    /// Failing pixels far from each other are clusters of their own, each with the bounds of its
+    /// changed pixels; the bounding box of all of them would be most of the image. A pass has
+    /// none.
+    #[test]
+    fn test_failing_pixels_apart_are_clusters_of_their_own() {
+        let base = solid(200, 120, [255, 255, 255, 255]);
+        let mut cand = base.clone();
+        for (x, y) in (20..23).flat_map(|x| (10..13).map(move |y| (x, y))) {
+            cand.put_pixel(x, y, Rgba([0, 0, 0, 255]));
+        }
+        for (x, y) in (150..154).flat_map(|x| (90..94).map(move |y| (x, y))) {
+            cand.put_pixel(x, y, Rgba([0, 0, 0, 255]));
+        }
+        let found = analyze_with(&base, &cand, &POLICY, true);
+        let cluster = |x, y, side, pixels| crate::Cluster {
+            rect: Region {
+                x,
+                y,
+                width: side,
+                height: side,
+            },
+            pixels,
+        };
+        assert_eq!(
+            found.clusters,
+            Clusters {
+                count: 2,
+                largest: vec![cluster(150, 90, 4, 16), cluster(20, 10, 3, 9)],
+            }
+        );
+        // More pixels fail than changed: those under the windows the structural gate fails.
+        assert!(found.analysis.failing_pixels >= 25, "{:?}", found.analysis);
+
+        let drift = solid(200, 120, [253, 253, 253, 255]);
+        let tolerated = analyze_with(&base, &drift, &POLICY, true);
+        assert!(tolerated.analysis.passed());
+        assert_eq!(tolerated.clusters, Clusters::default());
+    }
+
+    /// Recolors the 6x6 ring around the 2x2 pixels at (`x`, `y`): within the color tolerance, and
+    /// only the window centered on the unchanged pixels inside sees enough of it to fail.
+    fn draw_ring(image: &mut RgbaImage, x: u32, y: u32) {
+        for (at_x, at_y) in (x - 2..x + 4).flat_map(|at_x| (y - 2..y + 4).map(move |y| (at_x, y))) {
+            if !((x..x + 2).contains(&at_x) && (y..y + 2).contains(&at_y)) {
+                image.put_pixel(at_x, at_y, Rgba([247, 247, 247, 255]));
+            }
+        }
+    }
+
+    /// A failure is reported where the diff marks it: failing pixels none of which changed are a
+    /// cluster too, alone and beside a failure whose pixels did change.
+    #[test]
+    fn test_failing_pixels_that_did_not_change_are_a_cluster() {
+        let base = solid(200, 120, [255, 255, 255, 255]);
+        let mut alone = base.clone();
+        draw_ring(&mut alone, 150, 90);
+        let inside = crate::Cluster {
+            rect: Region {
+                x: 150,
+                y: 90,
+                width: 2,
+                height: 2,
+            },
+            pixels: 4,
+        };
+        let found = analyze_with(&base, &alone, &POLICY, true);
+        assert_eq!(found.analysis.failing_region, Some(inside.rect));
+        assert_eq!(
+            found.clusters,
+            Clusters {
+                count: 1,
+                largest: vec![inside],
+            }
+        );
+
+        let mut both = alone;
+        both.put_pixel(10, 10, Rgba([0, 0, 0, 255]));
+        let found = analyze_with(&base, &both, &POLICY, true);
+        let diff = found.diff.unwrap();
+        for (x, y) in [(10, 10), (150, 90)] {
+            assert_eq!(*diff.get_pixel(x, y), Rgba([255, 0, 0, 255]), "({x}, {y})");
+        }
+        let dot = crate::Cluster {
+            rect: Region {
+                x: 10,
+                y: 10,
+                width: 1,
+                height: 1,
+            },
+            pixels: 1,
+        };
+        assert_eq!(
+            found.clusters,
+            Clusters {
+                count: 2,
+                largest: vec![inside, dot],
+            }
+        );
+        assert_eq!(
+            found.analysis.failing_region,
+            Some(Region {
+                x: 10,
+                y: 10,
+                width: 142,
+                height: 82,
+            }),
+            "the bounds of both"
+        );
+    }
+
+    /// On generated frames the clusters are those of the red pixels of the diff, without the
+    /// unchanged ones that failing pixels connect to a changed one.
+    #[test]
+    fn test_clusters_match_the_failing_pixels_of_the_diff() {
+        const SIZE: (u32, u32) = (96, 80);
+        let base = solid(SIZE.0, SIZE.1, [255, 255, 255, 255]);
+        let mut state = 0x9e37_79b9_7f4a_7c15u64;
+        let mut next = move |below: u32| {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            (state % u64::from(below)) as u32
+        };
+        let mut mixed = 0;
+        for frame in 0..150 {
+            let mut cand = base.clone();
+            for _ in 0..=next(3) {
+                let (x, y) = (1 + next(SIZE.0 / 2 - 3), 1 + next(SIZE.1 / 2 - 3));
+                draw_ring(&mut cand, x * 2, y * 2);
+            }
+            for _ in 0..next(3) {
+                cand.put_pixel(next(SIZE.0), next(SIZE.1), Rgba([0, 0, 0, 255]));
+            }
+            let found = analyze_with(&base, &cand, &POLICY, true);
+            let Some(diff) = found.diff else {
+                assert_eq!(found.clusters, Clusters::default(), "frame {frame}");
+                continue;
+            };
+            let failing = |x: u32, y: u32| *diff.get_pixel(x, y) == Rgba([255, 0, 0, 255]);
+            let mut seen = vec![false; (SIZE.0 * SIZE.1) as usize];
+            let mut grid = Grid::new(SIZE.0 as usize, SIZE.1 as usize);
+            let mut bounds = BBox::default();
+            let (mut with_change, mut without) = (0, 0);
+            for (x, y) in (0..SIZE.1).flat_map(|y| (0..SIZE.0).map(move |x| (x, y))) {
+                // The failing pixels connected to this one.
+                let mut area = Vec::new();
+                let mut pending = vec![(x, y)];
+                while let Some((x, y)) = pending.pop() {
+                    let index = (y * SIZE.0 + x) as usize;
+                    if seen[index] || !failing(x, y) {
+                        continue;
+                    }
+                    seen[index] = true;
+                    area.push((x, y));
+                    for near_y in y.saturating_sub(1)..=(y + 1).min(SIZE.1 - 1) {
+                        for near_x in x.saturating_sub(1)..=(x + 1).min(SIZE.0 - 1) {
+                            pending.push((near_x, near_y));
+                        }
+                    }
+                }
+                if area.is_empty() {
+                    continue;
+                }
+                let changed = |&(x, y): &(u32, u32)| base.get_pixel(x, y) != cand.get_pixel(x, y);
+                if area.iter().any(changed) {
+                    with_change += 1;
+                    area.retain(changed);
+                } else {
+                    without += 1;
+                }
+                for (x, y) in area {
+                    grid.add(x as usize, y as usize);
+                    bounds.add(x as usize, y as usize);
+                }
+            }
+            mixed += u32::from(with_change > 0 && without > 0);
+            assert_eq!(found.clusters, grid.clusters(), "frame {frame}");
+            assert_eq!(
+                found.analysis.failing_region,
+                bounds.to_region(),
+                "frame {frame}"
+            );
+        }
+        assert!(mixed > 10, "only {mixed} frames fail in both ways");
     }
 
     #[test]

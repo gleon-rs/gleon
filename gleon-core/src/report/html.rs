@@ -77,7 +77,8 @@ fn html_failure_dto<'a>(
         regions: report
             .regions
             .iter()
-            .filter_map(text::region_summary)
+            .filter_map(|region| text::region_summary(region, report.clusters.as_ref()))
+            .chain(report.clusters.iter().flat_map(text::cluster_summaries))
             .collect(),
     }
 }
@@ -235,7 +236,7 @@ mod tests {
     #[test]
     fn test_generate_html_lists_the_regions_of_a_comparison() {
         use gleon_engine::Region;
-        use gleon_model::case::{RegionKind, RegionMetrics, SsimHeadroom};
+        use gleon_model::case::{Cluster, Clusters, RegionKind, RegionMetrics, SsimHeadroom};
 
         let ssim = |min_ssim, mean_ssim| Metrics::Ssim {
             min_ssim,
@@ -252,11 +253,11 @@ mod tests {
             },
             text: None,
         };
-        let rect = |x| {
+        let rect = |x, width| {
             Some(Region {
                 x,
                 y: 2,
-                width: 3,
+                width,
                 height: 4,
             })
         };
@@ -265,27 +266,105 @@ mod tests {
             RegionMetrics::whole_image(ssim(0.5, 0.99)),
             RegionMetrics {
                 kind: RegionKind::Changed,
-                rect: rect(1),
+                rect: rect(1, 30),
                 metrics: ssim(0.5, 0.71),
             },
             RegionMetrics {
                 kind: RegionKind::Failing,
-                rect: rect(7),
+                rect: rect(7, 16),
                 metrics: ssim(0.5, 0.62),
             },
         ];
+        // A failure in several places lists them after the regions, largest first; the failing
+        // region bounds them all.
+        let cluster = |x, pixels| Cluster {
+            rect: Region {
+                x,
+                y: 2,
+                width: 3,
+                height: 4,
+            },
+            pixels,
+        };
+        mismatch.clusters = Some(Clusters {
+            count: 2,
+            largest: vec![cluster(7, 6), cluster(20, 3)],
+        });
         let cases = Cases::new("/w/.gleon/runs/latest", vec![mismatch]);
         let html = ReportGenerator::generate_html(&cases, Path::new("/w/.gleon/runs/latest"))
             .unwrap()
             .unwrap();
         assert!(
-            html.contains("changed area (1, 2) 3x4px: min local SSIM 0.500, mean 0.710"),
+            html.contains("changed area (1, 2) 30x4px: min local SSIM 0.500, mean 0.710"),
             "{html}"
         );
         assert!(
-            html.contains("failing area (7, 2) 3x4px: min local SSIM 0.500, mean 0.620"),
-            "{html}"
+            !html.contains("<li>failing area"),
+            "one area of several: {html}"
         );
+        let lines = [
+            "<li>all failing areas (7, 2) 16x4px: min local SSIM 0.500, mean 0.620</li>",
+            "<li>area (7, 2) 3x4px: 6px</li>",
+            "<li>area (20, 2) 3x4px: 3px</li>",
+        ];
+        let places = lines.map(|line| html.find(line));
+        assert!(places.iter().all(Option::is_some), "{html}");
+        assert!(places.is_sorted(), "{places:?}");
+    }
+
+    /// A pixel failure has no regions of its own: the list is that of its areas, and a failure in
+    /// one place has none (its summary names the place).
+    #[test]
+    fn test_generate_html_lists_the_areas_of_a_pixel_failure() {
+        use gleon_engine::Region;
+        use gleon_model::case::{Cluster, Clusters};
+
+        const LIST: &str = "<ul class=\"test-regions\">";
+        let html = |xs: &[u32]| {
+            let mut mismatch = report("a", CaseOutcome::Mismatch);
+            mismatch.clusters = Some(Clusters {
+                count: xs.len() as u64,
+                largest: xs
+                    .iter()
+                    .map(|&x| Cluster {
+                        rect: Region {
+                            x,
+                            y: 2,
+                            width: 1,
+                            height: 2,
+                        },
+                        pixels: 2,
+                    })
+                    .collect(),
+            });
+            let cases = Cases::new("/w/.gleon/runs/latest", vec![mismatch]);
+            ReportGenerator::generate_html(&cases, Path::new("/w/.gleon/runs/latest"))
+                .unwrap()
+                .unwrap()
+        };
+        let several = html(&[0, 9]);
+        assert!(several.contains(LIST), "{several}");
+        assert!(several.contains("<li>area (0, 2) 1x2px: 2px</li><li>area (9, 2) 1x2px: 2px</li>"));
+        let one = html(&[0]);
+        assert!(!one.contains(LIST), "{one}");
+        assert!(one.contains("differ at (0, 2) 1x2px"), "{one}");
+    }
+
+    /// Every color of the page is defined: an undefined variable falls back in silence.
+    #[test]
+    fn test_the_template_defines_its_css_variables() {
+        let html = html_of_a_mismatch();
+        for used in html.split("var(").skip(1) {
+            let name = used.split([')', ',']).next().unwrap();
+            assert!(html.contains(&format!("{name}:")), "{name} is undefined");
+        }
+    }
+
+    fn html_of_a_mismatch() -> String {
+        let cases = Cases::new("/w", vec![report("a", CaseOutcome::Mismatch)]);
+        ReportGenerator::generate_html(&cases, Path::new("/w"))
+            .unwrap()
+            .unwrap()
     }
 
     #[test]

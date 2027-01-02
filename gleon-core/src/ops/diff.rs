@@ -15,8 +15,8 @@ use gleon_engine::config::Zone;
 use gleon_model::{
     case::{
         self, ArtifactImages, CASE_SCHEMA_VERSION, CandidateImage, CaseErrorKind, CaseOutcome,
-        CaseReport, CaseTimings, Comparison, GoldenImage, Metrics, RegionMetrics, RunId, Sha256Hex,
-        Source, text,
+        CaseReport, CaseTimings, Clusters, Comparison, GoldenImage, Metrics, RegionMetrics, RunId,
+        Sha256Hex, Source, text,
     },
     compare::{self, Compared},
     config::ArtifactsDir,
@@ -120,6 +120,8 @@ struct Judged {
     metrics: Option<Metrics>,
     /// The compared regions of a match or mismatch.
     regions: Vec<RegionMetrics>,
+    /// Where a mismatch failed.
+    clusters: Option<Clusters>,
     /// The baseline's bytes and their SHA-256, when they were read.
     golden: Option<(Vec<u8>, Sha256Hex)>,
     /// The PNG-encoded diff of a mismatch.
@@ -134,6 +136,7 @@ impl Judged {
             message: None,
             metrics: None,
             regions: Vec::new(),
+            clusters: None,
             golden: None,
             diff: None,
         }
@@ -251,6 +254,7 @@ impl DiffRun<'_> {
             message: judged.message,
             metrics: judged.metrics,
             regions: judged.regions,
+            clusters: judged.clusters,
             artifacts,
             timings_ms: CaseTimings::new(total, None),
             run_id: Some(self.run_id.clone()),
@@ -298,11 +302,13 @@ impl DiffRun<'_> {
                 Compared::Mismatch {
                     metrics,
                     regions,
+                    clusters,
                     diff_png,
                 } => Judged {
-                    message: Some(text::metrics_summary(&metrics)),
+                    message: Some(text::metrics_summary(&metrics, clusters.as_ref())),
                     metrics: Some(metrics),
                     regions,
+                    clusters,
                     diff: Some(diff_png),
                     ..Judged::new(CaseOutcome::Mismatch)
                 },
@@ -584,9 +590,15 @@ mod tests {
         assert_eq!(mismatch.regions.len(), 1);
         assert_eq!(
             mismatch.message.as_deref(),
-            Some("25.00% (4 of 16px) differ"),
+            Some("25.00% (4 of 16px) differ at (0, 0) 1x4px"),
             "the integrations' texts"
         );
+        // The report says where it failed: the changed column is one cluster.
+        let clusters = mismatch
+            .clusters
+            .expect("a mismatch of pixels has clusters");
+        assert_eq!((clusters.count, clusters.largest.len()), (1, 1));
+        assert_eq!(clusters.largest[0].pixels, 4);
         let artifacts = mismatch.artifacts.unwrap();
         for path in [&artifacts.golden, &artifacts.candidate, &artifacts.diff] {
             let path = path.as_deref().unwrap();

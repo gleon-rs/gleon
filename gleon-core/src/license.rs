@@ -605,7 +605,7 @@ pub fn enforce_policy(
                     .to_owned(),
                 format!("Reason: {reason}"),
                 format!(
-                    "gleon is free for all users until December 31, 2026. After that, commercial CI/CD use needs a commercial license: {PRICING_URL}"
+                    "gleon is free for all users until December 31, 2027. After that, commercial CI/CD use needs a commercial license: {PRICING_URL}"
                 ),
             ];
             if strict_mode {
@@ -628,7 +628,7 @@ pub fn enforce_policy(
                         )
                     } else {
                         format!(
-                            "::warning title=gleon license::This CI run has no valid license key ({reason}). gleon is free for all users until December 31, 2026."
+                            "::warning title=gleon license::This CI run has no valid license key ({reason}). gleon is free for all users until December 31, 2027."
                         )
                     }
                 }),
@@ -1203,7 +1203,7 @@ mod tests {
             soft_warn
                 .message
                 .iter()
-                .any(|l| l.contains("free for all users until December 31, 2026"))
+                .any(|l| l.contains("free for all users until December 31, 2027"))
         );
         assert!(!soft_warn.message.iter().any(|l| l.contains("exit code 42")));
         assert_eq!(soft_warn.message.first().map(String::as_str), Some(RULE));
@@ -1211,7 +1211,7 @@ mod tests {
         assert_eq!(
             soft_warn.gha_annotation.as_deref(),
             Some(
-                "::warning title=gleon license::This CI run has no valid license key (soft test). gleon is free for all users until December 31, 2026."
+                "::warning title=gleon license::This CI run has no valid license key (soft test). gleon is free for all users until December 31, 2027."
             )
         );
 

@@ -403,9 +403,10 @@ fn judge(call: &Call<'_>, Timed { comparison, native }: Timed) -> Finished {
         Compared::Mismatch {
             metrics,
             regions,
+            clusters,
             diff_png,
         } => {
-            let summary = text::metrics_summary(&metrics);
+            let summary = text::metrics_summary(&metrics, clusters.as_ref());
             let mut tolerance = text::tolerance(&call.plan.tolerance);
             if let Some(text) = call.text() {
                 tolerance = format!("{tolerance}, {}", text::text_tolerance(&text));
@@ -415,6 +416,7 @@ fn judge(call: &Call<'_>, Timed { comparison, native }: Timed) -> Finished {
                 message: Some(summary),
                 metrics: Some(metrics),
                 regions,
+                clusters,
                 native: Some(native),
                 images: call.images(Some(&diff_png)),
                 ..Details::default()
@@ -435,6 +437,8 @@ struct Details<'a> {
     metrics: Option<Metrics>,
     /// The compared regions of a match or mismatch.
     regions: Vec<RegionMetrics>,
+    /// Where a mismatch failed.
+    clusters: Option<case::Clusters>,
     native: Option<Duration>,
     /// The images for the artifacts directory; none for errors and passes, which remove the
     /// images of an earlier failure.
@@ -912,6 +916,7 @@ impl Call<'_> {
             message: details.message,
             metrics: details.metrics,
             regions: details.regions,
+            clusters: details.clusters,
             artifacts,
             timings_ms: CaseTimings::new(total, details.native),
             run_id: self.session.run_id.clone(),
@@ -1246,7 +1251,7 @@ screenshots:
         assert_eq!(
             finished.message,
             format!(
-                "Golden \"goldens/a.png\": 6.25% (1 of 16px) differ (gleon exact).\n\
+                "Golden \"goldens/a.png\": 6.25% (1 of 16px) differ at (1, 1) 1x1px (gleon exact).\n\
                  Failure feedback can be found at {} (the differences: `a_gleonDiff.png`)\n\
                  Tip: a tolerance for this golden goes into .gleon/gleon.yaml (see the package \
                  README).",
@@ -1420,8 +1425,15 @@ screenshots:
         assert!(!mismatch.message.contains("Tip:"), "a workspace exists");
         let case = fixture.case_json();
         assert_eq!(case["outcome"], "mismatch");
-        assert_eq!(case["message"], "6.25% (1 of 16px) differ");
+        assert_eq!(case["message"], "6.25% (1 of 16px) differ at (1, 1) 1x1px");
         assert_eq!(case["metrics"]["diff_pixels"], 1);
+        assert_eq!(
+            case["clusters"],
+            serde_json::json!({
+                "count": 1,
+                "largest": [{"rect": {"x": 1, "y": 1, "width": 1, "height": 1}, "pixels": 1}],
+            })
+        );
         assert_eq!(case["regions"][0]["kind"], "image");
         assert!(case["timings_ms"]["native"].is_f64());
         fixture.case();

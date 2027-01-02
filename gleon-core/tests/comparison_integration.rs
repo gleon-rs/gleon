@@ -226,14 +226,18 @@ fn test_integration_without_diff_decides_like_with_diff() {
             (
                 ComparisonResult::Mismatch {
                     measurement: a,
+                    clusters: found,
                     diff_image,
                 },
                 ComparisonResult::Mismatch {
                     measurement: b,
+                    clusters: same,
                     diff_image: (),
                 },
             ) => {
                 assert_eq!(a, b);
+                assert_eq!(same.count, 0, "a verdict alone is not located");
+                assert!(found.count > 0, "{found:?}");
                 assert_eq!(diff_image.dimensions(), baseline.dimensions());
                 "mismatch"
             }

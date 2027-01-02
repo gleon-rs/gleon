@@ -48,6 +48,34 @@ fn test_config_schema_is_current() {
     check("config.v1.json", &schemars::schema_for!(GleonConfig));
 }
 
+/// What the schema alone says about clusters is what gleon accepts: at least one, at most
+/// `MAX_LISTED` listed, no empty one, and no unknown field, in their rectangles either.
+#[test]
+fn test_clusters_are_bounded_in_the_schema() {
+    let schema = serde_json::to_value(schemars::schema_for!(CaseReport)).unwrap();
+    let at = |pointer: &str| {
+        let value = schema["$defs"].pointer(pointer);
+        value.unwrap_or_else(|| panic!("nothing at {pointer}"))
+    };
+    assert_eq!(*at("/Clusters/properties/count/minimum"), 1);
+    assert_eq!(*at("/Cluster/properties/pixels/minimum"), 1);
+    assert_eq!(*at("/Clusters/properties/largest/minItems"), 1);
+    assert_eq!(
+        *at("/Clusters/properties/largest/maxItems"),
+        gleon_engine::clusters::MAX_LISTED
+    );
+    for name in ["Clusters", "Cluster", "Region"] {
+        assert_eq!(*at(&format!("/{name}/additionalProperties")), false);
+    }
+    let description = at("/Clusters/properties/largest/description");
+    assert!(
+        description.as_str().unwrap().contains("at most 8"),
+        "{description}"
+    );
+    let extra = r#"{"x": 0, "y": 0, "width": 1, "height": 1, "depth": 1}"#;
+    assert!(serde_json::from_str::<gleon_engine::Region>(extra).is_err());
+}
+
 /// The fields of a platform are segments of its key (`[A-Za-z0-9_.-]`, lowercased): a schema
 /// validator rejects a space or a key separator (`+`, `=`) before gleon does.
 #[test]
